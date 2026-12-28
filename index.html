@@ -1,0 +1,2478 @@
+<!DOCTYPE html>
+<html lang="fr" data-theme="light">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Planification Livraisons</title>
+    <meta name="robots" content="noindex, nofollow">
+    <meta name="referrer" content="strict-origin-when-cross-origin">
+    <!--
+      Content Security Policy (GitHub Pages ne permet pas d'en-têtes HTTP : balise meta).
+      'unsafe-inline' reste nécessaire pour les nombreux gestionnaires onclick="…" du HTML
+      généré ; les autres restrictions (origines des scripts, connexions réseau limitées à
+      Supabase et à l'API Adresse, aucun plugin, aucune balise <base>) restent actives.
+      Si vous ajoutez un domaine (autre fond de carte, autre API), ajoutez-le ici.
+    -->
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://cdnjs.cloudflare.com https://unpkg.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https://*.tile.openstreetmap.org https://*.basemaps.cartocdn.com; connect-src 'self' https://kbgkglstvvbpdeoermll.supabase.co wss://kbgkglstvvbpdeoermll.supabase.co https://api-adresse.data.gouv.fr https://cdn.jsdelivr.net https://unpkg.com https://cdnjs.cloudflare.com; worker-src 'self' blob:; media-src 'self' blob: mediastream:; object-src 'none'; base-uri 'self'; form-action 'self'">
+    <!-- Évite de servir une version périmée après un déploiement -->
+    <meta http-equiv="Cache-Control" content="no-cache">
+    <script>
+        // Thème appliqué avant l'affichage (évite un flash clair en mode sombre).
+        try { document.documentElement.setAttribute('data-theme', localStorage.getItem('planification_theme') || 'light'); } catch (e) {}
+    </script>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&amp;family=Archivo:wght@600;700;800&amp;display=swap">
+    <link rel="stylesheet" href="vendor/leaflet/leaflet-1.9.4.css">
+    <link rel="stylesheet" href="vendor/fontawesome/css/all.min.css">
+    <link rel="stylesheet" href="css/app.css">
+    <link rel="stylesheet" href="css/terrain.css">
+    <link rel="stylesheet" href="css/ameliorations.css">
+    <link rel="stylesheet" href="css/recherche.css">
+</head>
+<body>
+    <!-- Theme Toggle -->
+    <button class="theme-toggle" onclick="toggleTheme()" title="Changer le thème" aria-label="Changer le thème (clair / sombre)" data-testid="theme-toggle-btn">
+        <i class="fas fa-moon moon"></i>
+        <i class="fas fa-sun sun"></i>
+    </button>
+
+    <!-- Settings Toggle (visible only when authenticated) -->
+    <button class="settings-toggle" id="settingsToggleBtn" onclick="openModal('settingsPanel')" title="Paramètres" aria-label="Paramètres" style="display: none;">
+        <i class="fas fa-cog"></i>
+    </button>
+
+    <!-- Login Screen -->
+    <div class="boot-loader" id="bootLoader" role="status" aria-live="polite">
+        <i class="fas fa-truck-fast" aria-hidden="true"></i>
+        <span>Chargement de vos données…</span>
+    </div>
+    <noscript><div class="boot-noscript">JavaScript est nécessaire pour utiliser Planification Livraisons.</div></noscript>
+
+    <!-- Login Screen -->
+    <div class="login-overlay" id="loginOverlay" style="display: none;">
+        <div class="login-container">
+            <div class="login-landing">
+                        <div class="login-landing-badge">
+                            <i class="fas fa-truck-fast"></i> PLANIFICATION LIVRAISONS
+                        </div>
+                        <h1>Vos livraisons<br><span class="accent">simplifiées</span></h1>
+                        <p>Planifiez, distribuez, gérez votre équipe et suivez les tournées en quelques minutes.</p>
+                        <div class="login-landing-features">
+                            <div class="login-landing-feature">
+                                <i class="fas fa-bolt"></i> <span>Distribution rapide</span>
+                            </div>
+                            <div class="login-landing-feature">
+                                <i class="fas fa-route"></i> <span>Secteurs optimisés</span>
+                            </div>
+                            <div class="login-landing-feature">
+                                <i class="fas fa-chart-line"></i> <span>Suivi en temps réel</span>
+                            </div>
+                        </div>
+                    </div>
+
+            
+            <div id="loginForm" style="display: block;">
+                <!-- Connexion unifiée : tout le monde passe par un compte sécurisé.
+                     Le statut admin est déterminé côté serveur (table profils). -->
+
+                <!-- ESPACE CLIENT (Supabase) -->
+                <div id="clientLoginBlock" style="display: block;">
+                    <div class="login-error" id="clientLoginError" style="display:none;">
+                        <i class="fas fa-exclamation-circle"></i>
+                        <span id="clientLoginErrorText"></span>
+                    </div>
+                    <div class="form-group">
+                        <label class="form-label"><i class="fas fa-envelope"></i> Email</label>
+                        <input type="email" id="clientEmail" class="form-input" placeholder="vous@entreprise.fr" autocomplete="email">
+                    </div>
+                    <div class="form-group">
+                        <label class="form-label"><i class="fas fa-lock"></i> Mot de passe</label>
+                        <input type="password" id="clientPassword" class="form-input" placeholder="Votre mot de passe" autocomplete="current-password">
+                    </div>
+                    <button class="btn btn-primary login-btn" id="clientLoginBtn" onclick="clientLogin()"><i class="fas fa-sign-in-alt"></i> Se connecter</button>
+                    <button class="btn btn-secondary login-btn" id="clientSignupBtn" onclick="clientSignup()" style="margin-top:0.5rem;">
+                        <i class="fas fa-user-plus"></i> Créer un compte
+                    </button>
+
+                    <!-- Bloc de vérification du code reçu par email (masqué par défaut) -->
+                    <div id="clientVerifyBlock" style="display:none; margin-top:1rem; padding:1rem; background:var(--info-light); border-radius:var(--radius-sm); border-left:4px solid var(--info);">
+                        <div style="font-weight:600; margin-bottom:0.5rem;">
+                            <i class="fas fa-envelope-open-text"></i> Confirmez votre email
+                        </div>
+                        <div style="font-size:0.85rem; color:var(--text-secondary); margin-bottom:0.75rem;">
+                            Un code de confirmation vient de vous être envoyé. Saisissez-le ci-dessous (pensez à regarder vos spams).
+                        </div>
+                        <div class="form-group">
+                            <input type="text" id="clientCode" class="form-input" placeholder="Code reçu par email" inputmode="numeric" autocomplete="one-time-code" maxlength="10" style="text-align:center; letter-spacing:0.3em; font-size:1.3rem; font-weight:700;">
+                        </div>
+                        <button class="btn btn-primary login-btn" id="clientVerifyBtn" onclick="clientVerifyCode()">
+                            <i class="fas fa-check"></i> Valider mon compte
+                        </button>
+                        <button class="btn btn-secondary login-btn" onclick="clientResendCode()" style="margin-top:0.5rem;">
+                            <i class="fas fa-redo"></i> Renvoyer le code
+                        </button>
+                    </div>
+
+                    <div style="text-align:center; margin-top:0.8rem; font-size:0.85rem; color:var(--text-secondary);">
+                        <span id="clientLoginHint">Nouveau ? Créez un compte pour démarrer votre essai gratuit d'un mois.</span>
+                    </div>
+                </div>
+
+                <!-- (L'ancienne connexion locale « Admin / admin » a été retirée : l'identité repose uniquement sur Supabase Auth.) -->
+            </div>
+            
+            <div style="text-align:center; margin-top:1.25rem; font-size:0.82rem;">
+                <a href="confidentialite.html" target="_blank" rel="noopener" style="color:var(--text-secondary); text-decoration:none;">
+                   <i class="fas fa-shield-alt"></i> Politique de confidentialité
+                </a>
+            </div>
+        </div>
+    </div>
+
+    <!-- App Content -->
+    <div class="app-content" id="appContent" style="display: none;">
+        <!-- Header -->
+        <header class="header">
+            <h1><i class="fas fa-truck"></i> Planification Livraisons
+                <span id="badgeVersionApp" title="Version du fichier actuellement chargé — vérifiez-la après chaque mise à jour" style="font-size:0.6em;font-weight:700;opacity:0.75;padding:2px 8px;margin-left:0.4rem;
+                             border:1px solid currentColor;border-radius:10px;vertical-align:middle;
+                             cursor:help;letter-spacing:0.04em;">v57</span>
+            </h1>
+            <div class="header-actions">
+                <div class="save-indicator" id="cloudUserBadge" style="display: none;" title="Compte connecté">
+                    <i class="fas fa-user-circle" aria-hidden="true"></i>
+                    <span></span>
+                </div>
+                <div class="save-status" id="saveStatus"><i class="fas fa-check-circle"></i><span>Sauvegardé</span></div>
+                <div class="save-indicator sync-indicator st-local" id="saveIndicator" role="button" tabindex="0" onclick="showStorageDiagnostic()" title="État de la sauvegarde et de la synchronisation — cliquez pour le diagnostic" aria-live="polite">
+                    <i class="fas fa-check-circle" id="syncStatusIcon" aria-hidden="true"></i>
+                    <span class="sync-text"><span id="syncStatusLabel">Sauvegardé localement</span> <b id="saveIndicatorTime"></b></span>
+                </div>
+                <button class="btn btn-warning btn-sm" id="syncConflictBtn" style="display:none;" onclick="afficherDetailsConflit()">
+                    <i class="fas fa-triangle-exclamation" aria-hidden="true"></i> Conflit
+                </button>
+                <button class="btn btn-secondary btn-sm" onclick="saveLocal()" data-testid="save-btn">
+                    <i class="fas fa-save"></i> Sauvegarder
+                </button>
+                <button class="btn btn-secondary btn-sm" onclick="logout()" data-testid="logout-btn">
+                    <i class="fas fa-sign-out-alt"></i> Déconnexion
+                </button>
+            </div>
+        </header>
+        <!-- Bandeau abonnement (essai/expiré) -->
+        <div id="aboBanner" style="display:none; align-items:center; gap:0.6rem; padding:0.7rem 1.5rem; font-size:0.9rem; font-weight:500;"></div>
+        <!-- Alerte planification J+1 -->
+        <div class="planning-alert" id="planningAlert"></div>
+        
+
+        <!-- Navigation -->
+        <nav class="nav">
+            <div class="nav-item active" data-tab="accueil" onclick="switchTab('accueil')" data-testid="nav-accueil">
+                <i class="fas fa-home"></i> Accueil
+            </div>
+            <div class="nav-item" data-tab="recherche" onclick="switchTab('recherche')" data-testid="nav-recherche">
+                <i class="fas fa-magnifying-glass"></i> Recherche colis
+            </div>
+            <div class="nav-item" data-tab="livreurs" onclick="switchTab('livreurs')" data-testid="nav-livreurs">
+                <i class="fas fa-users"></i> Livreurs
+            </div>
+            <div class="nav-item" data-tab="previsions" onclick="switchTab('previsions')" data-testid="nav-previsions">
+                <i class="fas fa-file-excel"></i> Import
+            </div>
+            <div class="nav-item" data-tab="distribution" onclick="switchTab('distribution')" data-testid="nav-distribution">
+                <i class="fas fa-random"></i> Distribution
+            </div>
+            <div class="nav-item" data-tab="rapport" onclick="switchTab('rapport')" data-testid="nav-rapport">
+                <i class="fas fa-chart-bar"></i> Rapport
+            </div>
+            <div class="nav-item" data-tab="carte" onclick="switchTab('carte')" data-testid="nav-carte">
+                <i class="fas fa-map-marked-alt"></i> Carte codes postaux
+            </div>
+            <div class="nav-item" data-tab="terrain" onclick="switchTab('terrain')" data-testid="nav-terrain">
+                <i class="fas fa-route"></i> Optimisation Terrain
+            </div>
+            <div class="nav-item" data-tab="scan" onclick="switchTab('scan')" data-testid="nav-scan">
+                <i class="fas fa-qrcode"></i> Mode Scan
+            </div>
+            <div class="nav-item" data-tab="historique" onclick="switchTab('historique')" data-testid="nav-historique">
+                <i class="fas fa-history"></i> Historique &amp; Salaires
+            </div>
+            <div class="nav-item" data-tab="controle" onclick="switchTab('controle')" data-testid="nav-controle">
+                <i class="fas fa-clipboard-check"></i> Contrôle EPOD
+            </div>
+            <div class="nav-item" data-tab="inventaire" onclick="switchTab('inventaire')" data-testid="nav-inventaire">
+                <i class="fas fa-boxes-stacked"></i> Inventaire
+            </div>
+            <div class="nav-item" data-tab="sync" onclick="switchTab('sync')" data-testid="nav-sync">
+                <i class="fas fa-cloud"></i> Synchronisation
+            </div>
+            <div class="nav-item" data-tab="aide" onclick="switchTab('aide')" data-testid="nav-aide">
+                <i class="fas fa-question-circle"></i> Aide
+            </div>
+        </nav>
+
+        <!-- Main Content -->
+        <main class="main">
+            <!-- Accueil Tab -->
+            <div id="tab-accueil" class="tab-content active">
+                <div class="stats-grid" id="statsGrid"></div>
+                <div class="card">
+                    <div class="card-header">
+                        <h3 class="card-title"><i class="fas fa-magnifying-glass-location"></i> Où est ce colis ?</h3>
+                    </div>
+                    <p style="font-size:0.82rem;color:var(--text-secondary);margin-bottom:0.6rem;">
+                        Recherche partout en une fois : <b>Inventaire centre de tri</b> + <b>Contrôle EPOD</b> (anomalies, Next Day, contacts).
+                        Vous pouvez coller plusieurs numéros à la fois.
+                    </p>
+                    <div style="display:flex;gap:0.5rem;flex-wrap:wrap;">
+                        <input class="form-input" id="rgInput" placeholder="N° de colis (ex : DOFR9010…) — ou collez une liste" style="flex:1 1 300px;font-family:monospace;" onkeydown="if(event.key==='Enter')rechercheGlobale()">
+                        <button class="btn btn-primary" onclick="rechercheGlobale()"><i class="fas fa-magnifying-glass"></i> Rechercher</button>
+                        <button class="btn btn-secondary" onclick="RechercheColis.ouvrir(document.getElementById('rgInput').value)" title="Chercher un client, un téléphone ou une adresse dans l'historique des livraisons"><i class="fas fa-clock-rotate-left"></i> Historique client</button>
+                    </div>
+                    <div id="rgResults" style="margin-top:0.8rem;"></div>
+                </div>
+                <div class="card">
+                    <div class="card-header">
+                        <h3 class="card-title"><i class="fas fa-users"></i> Aperçu des Livreurs</h3>
+                    </div>
+                    <div id="livreursPreview"></div>
+                </div>
+            </div>
+
+            <!-- ============== ONGLET RECHERCHE COLIS (js/recherche-colis.js) ============== -->
+            <div id="tab-recherche" class="tab-content">
+                <div class="card">
+                    <div class="card-header">
+                        <div>
+                            <h2 class="card-title"><i class="fas fa-magnifying-glass"></i> Recherche colis</h2>
+                            <div id="rcEtat" style="font-size:0.85rem;color:var(--text-secondary);" role="status"></div>
+                        </div>
+                        <div style="display:flex;gap:0.75rem;flex-wrap:wrap;">
+                            <button type="button" class="btn btn-secondary" id="rcBaseBtn" data-rc-act="base" data-testid="rc-base-btn" hidden><i class="fas fa-database"></i> Base</button>
+                            <button type="button" class="btn btn-primary" data-rc-act="importer" data-testid="rc-import-btn"><i class="fas fa-file-import"></i> Importer un EPOD</button>
+                            <input type="file" id="rcFichier" accept=".xlsx,.xls,.csv,.json,.gz" style="display:none" aria-label="Fichier EPOD à ajouter à la recherche">
+                        </div>
+                    </div>
+                    <div id="rcMessage" aria-live="polite"></div>
+                    <div class="rc-barre">
+                        <i class="fas fa-magnifying-glass" aria-hidden="true"></i>
+                        <input type="search" id="rcInput" placeholder="Nom, téléphone, adresse ou n° de colis" aria-label="Rechercher un client, une adresse ou un colis" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search" disabled data-testid="rc-input">
+                        <button type="button" id="rcEffacer" data-rc-act="effacer" aria-label="Effacer la recherche" hidden><i class="fas fa-xmark" aria-hidden="true"></i></button>
+                    </div>
+                    <div class="rc-filtres" id="rcFiltres" hidden>
+                        <button type="button" class="on" data-rc-filtre="all" aria-pressed="true">Tous</button>
+                        <button type="button" data-rc-filtre="ok" aria-pressed="false">Déjà livrés</button>
+                        <button type="button" data-rc-filtre="ko" aria-pressed="false">Jamais livrés</button>
+                        <select id="rcPeriode" aria-label="Période"><option value="0">Toute période</option><option value="30">30 derniers jours</option><option value="90">90 derniers jours</option><option value="180">6 derniers mois</option></select>
+                    </div>
+                </div>
+                <div id="rcResultats"></div>
+                <div class="upload-zone" id="rcDepot" data-rc-act="importer" hidden>
+                    <i class="fas fa-cloud-upload-alt"></i>
+                    <h4>Importez votre premier export EPOD</h4>
+                    <p style="color: var(--text-secondary);">Glissez le fichier Excel ici ou cliquez pour le choisir. Chaque nouveau fichier s'ajoute à l'historique.</p>
+                    <p class="upload-hint"><i class="fas fa-info-circle"></i> L'historique est enregistré sur cet appareil et n'est pas envoyé au cloud.</p>
+                </div>
+            </div>
+
+            <!-- Livreurs Tab -->
+            <div id="tab-livreurs" class="tab-content">
+                <div class="card">
+                    <div class="card-header">
+                        <h2 class="card-title"><i class="fas fa-users"></i> Gestion des Livreurs</h2>
+                        <div style="display: flex; gap: 0.75rem;">
+                            <button class="btn btn-primary" onclick="openModal('addLivreur')" data-testid="add-livreur-btn">
+                                <i class="fas fa-plus"></i> Ajouter un livreur
+                            </button>
+                        </div>
+                    </div>
+                    
+                    <!-- Search -->
+                    <div class="search-container">
+                        <i class="fas fa-search search-icon"></i>
+                        <input type="text" class="search-input" id="searchLivreurs" placeholder="Rechercher un livreur..." oninput="filterLivreurs()" data-testid="search-livreurs">
+                    </div>
+                    
+                    <div id="livreursGrid"></div>
+                </div>
+            </div>
+
+            <!-- Previsions Tab -->
+            <div id="tab-previsions" class="tab-content">
+                <div class="card">
+                    <div class="card-header">
+                        <h3 class="card-title"><i class="fas fa-file-excel"></i> Import Prévisions</h3>
+                        <div style="display: flex; align-items: center; gap: 1rem;">
+                            <button class="btn btn-secondary btn-sm" onclick="changeDate(-1)" aria-label="Jour précédent" title="Jour précédent">
+                                <i class="fas fa-chevron-left"></i>
+                            </button>
+                            <span id="selectedDate" style="font-weight: 600;"></span>
+                            <button class="btn btn-secondary btn-sm" onclick="changeDate(1)" aria-label="Jour suivant" title="Jour suivant">
+                                <i class="fas fa-chevron-right"></i>
+                            </button>
+                        </div>
+                    </div>
+
+                    <div class="import-tabs">
+                        <button type="button" class="import-tab-btn active" data-import-tab="excel" onclick="switchImportMethod('excel')">
+                            <i class="fas fa-file-excel"></i> Fichier Excel/CSV
+                        </button>
+                        <button type="button" class="import-tab-btn" data-import-tab="paste" onclick="switchImportMethod('paste')">
+                            <i class="fas fa-paste"></i> Coller du texte
+                        </button>
+                        <button type="button" class="import-tab-btn" data-import-tab="image" onclick="switchImportMethod('image')">
+                            <i class="fas fa-camera"></i> Image (OCR)
+                        </button>
+                    </div>
+
+                    <div class="import-method" id="importMethod-excel">
+                        <div class="upload-zone" id="uploadZone" ondragover="handleFilesDragOver(event)" ondragleave="handleFilesDragLeave(event)" ondrop="handleFilesDrop(event)" onclick="document.getElementById('excelInput').click()">
+                            <i class="fas fa-cloud-upload-alt"></i>
+                            <h4>Glissez votre fichier Excel/CSV ici</h4>
+                            <p style="color: var(--text-secondary);">ou cliquez pour sélectionner</p>
+                            <p class="upload-hint">
+                                <i class="fas fa-info-circle"></i> Formats reconnus : Excel classique <em>(CP, Colis)</em> ou format tournée <em>(<code>FR_EXP_xxx</code>)</em> avec ou sans total sur la ligne d'en-tête
+                            </p>
+                            <input type="file" id="excelInput" accept=".xlsx,.xls,.csv" style="display: none;" onchange="handleExcelUpload(event)">
+                        </div>
+                    </div>
+
+                    <div class="import-method" id="importMethod-paste" style="display: none;">
+                        <div class="paste-info">
+                            <i class="fas fa-info-circle"></i>
+                            Copiez les lignes depuis votre logiciel et collez-les ici. L'app détecte automatiquement les tournées.<br>
+                            <strong>Formats reconnus :</strong><br>
+                            • Avec total : <code>FR_EXP_PARIS049    752</code> puis lignes <code>CP    Colis</code><br>
+                            • Sans total : <code>FR_EXP_PARIS049</code> puis lignes <code>CP    Colis</code> (ligne <em>Grand Total</em> ignorée automatiquement)
+                        </div>
+                        <textarea id="importPasteArea" class="import-paste-textarea" placeholder="Exemple :
+
+FR_EXP_PARIS049    752
+68000    279
+68600    75
+68320    65
+68127    41
+..."></textarea>
+                        <button class="btn btn-primary" onclick="parseTexteImport()" style="margin-top: 0.75rem;">
+                            <i class="fas fa-search"></i> Analyser et importer
+                        </button>
+                    </div>
+
+                    <div class="import-method" id="importMethod-image" style="display: none;">
+                        <div class="upload-zone" onclick="document.getElementById('imageOcrInput').click()">
+                            <i class="fas fa-camera"></i>
+                            <h4>Capture d'écran ou photo des prévisions</h4>
+                            <p style="color: var(--text-secondary);">L'app extraira automatiquement CP et colis (OCR)</p>
+                            <p class="upload-hint">
+                                <i class="fas fa-exclamation-triangle" style="color: var(--warning);"></i>
+                                Recommandé : screenshot net depuis Excel. Photo floue = précision réduite.
+                            </p>
+                            <input type="file" id="imageOcrInput" accept="image/*" style="display: none;" onchange="handleImageOcrUpload(event)">
+                        </div>
+                        <div id="ocrStatus" style="display: none; margin-top: 1rem;"></div>
+                    </div>
+
+                    <div class="import-results" id="importResults" style="display: none;">
+                        <h4><i class="fas fa-check-circle"></i> Import réussi</h4>
+                        <div class="import-summary" id="importSummary"></div>
+                        <p id="importInfo" style="margin-top: 1rem; color: var(--text-secondary);"></p>
+                    </div>
+
+                    <div style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 1rem; margin-bottom: 1.5rem;" id="previsionStats"></div>
+
+                    <div id="previsionsList"></div>
+
+                    <div style="display: flex; gap: 1rem; margin-top: 1.5rem;">
+                        <button class="btn btn-primary" onclick="openModal('addPrevision')" data-testid="add-prevision-btn">
+                            <i class="fas fa-plus"></i> Ajouter manuellement
+                        </button>
+                        <button class="btn btn-danger" onclick="clearPrevisions()">
+                            <i class="fas fa-trash"></i> Effacer
+                        </button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Distribution Tab -->
+            <div id="tab-distribution" class="tab-content">
+                <div class="card">
+                    <div class="card-header">
+                        <h3 class="card-title"><i class="fas fa-random"></i> Distribution des Secteurs</h3>
+                        <div style="display: flex; align-items: center; gap: 1rem;">
+                            <span id="prevDate" style="font-weight: 600;"></span>
+                            <button class="btn btn-primary" onclick="ouvrirModaleOptimisation()" data-testid="optimisation-auto-btn" style="margin-right: 0.5rem;">
+                                <i class="fas fa-magic"></i> Optimisation auto
+                            </button>
+                            <button class="btn btn-success" onclick="calculerDistribution()" data-testid="calculate-distribution-btn">
+                                <i class="fas fa-calculator"></i> Calculer
+                            </button>
+                        </div>
+                    </div>
+
+                    <div id="distributionStats"></div>
+
+                    <!-- Zone non assignés -->
+                    <div class="livreur-drop-zone unassigned-zone" data-livreur-id="unassigned" ondragover="handleDragOver(event)" ondrop="handleDrop(event)" ondragleave="handleDragLeave(event)">
+                        <div class="drop-zone-header">
+                            <div class="drop-zone-avatar"><i class="fas fa-inbox"></i></div>
+                            <div class="drop-zone-info">
+                                <div class="drop-zone-name">Secteurs non assignés</div>
+                                <div class="drop-zone-count" id="unassignedCount">0 secteur</div>
+                            </div>
+                        </div>
+                        <div class="secteurs-drop-area" id="unassignedSecteurs"><span style="color: var(--text-secondary); font-size: 0.85rem;">Aucun secteur non assigné</span></div>
+                    </div>
+
+                    <!-- Zones livreurs -->
+                    <div class="drag-drop-container" id="dragDropContainer"></div>
+                </div>
+
+                <!-- Paramètres -->
+                <div class="card">
+                    <div class="card-header">
+                        <h3 class="card-title"><i class="fas fa-cog"></i> Paramètres de Distribution</h3>
+                    </div>
+                    <div class="form-row">
+                        <div class="form-group">
+                            <label class="form-label">Minimum colis/livreur</label>
+                            <input type="number" class="form-input" id="minColis" value="80" onchange="markUnsaved()">
+                        </div>
+                        <div class="form-group">
+                            <label class="form-label">Maximum colis/livreur</label>
+                            <input type="number" class="form-input" id="maxColis" value="160" onchange="markUnsaved()">
+                        </div>
+                        <div class="form-group">
+                            <label class="form-label">Cible colis/livreur</label>
+                            <input type="number" class="form-input" id="cibleColis" value="110" onchange="markUnsaved()">
+                        </div>
+                        <div class="form-group">
+                            <label class="form-label">Limite exceptionnelle</label>
+                            <input type="number" class="form-input" id="limiteColis" value="160" onchange="markUnsaved()">
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Rapport Tab -->
+            <div id="tab-rapport" class="tab-content">
+                <div class="card">
+                    <div class="card-header">
+                        <h3 class="card-title"><i class="fas fa-chart-bar"></i> Rapport de Distribution</h3>
+                        <div style="display: flex; gap: 0.75rem;">
+                            <button class="btn btn-success" onclick="exportRapportPDF()" data-testid="export-rapport-btn">
+                                <i class="fas fa-file-pdf"></i> Export PDF
+                            </button>
+                        </div>
+                    </div>
+
+                    <h4 style="margin-bottom: 1rem;"><i class="fas fa-calendar"></i> <span id="rapportDate"></span></h4>
+
+                    <div class="rapport-stats">
+                        <div class="rapport-stat-item">
+                            <div class="rapport-stat-value" id="statTotalColis">0</div>
+                            <div class="rapport-stat-label">Total Colis</div>
+                        </div>
+                        <div class="rapport-stat-item">
+                            <div class="rapport-stat-value" id="statLivreurs">0</div>
+                            <div class="rapport-stat-label">Livreurs</div>
+                        </div>
+                        <div class="rapport-stat-item">
+                            <div class="rapport-stat-value" id="statMoyenne">0</div>
+                            <div class="rapport-stat-label">Moyenne</div>
+                        </div>
+                        <div class="rapport-stat-item">
+                            <div class="rapport-stat-value" id="statSous90" style="color: var(--warning);">0</div>
+                            <div class="rapport-stat-label">Sous 90</div>
+                        </div>
+                        <div class="rapport-stat-item">
+                            <div class="rapport-stat-value" id="statAuDessus160" style="color: var(--danger);">0</div>
+                            <div class="rapport-stat-label">Au-dessus 160</div>
+                        </div>
+                    </div>
+
+                    <div id="rapportCardsGrid" class="rapport-cards-grid"></div>
+                </div>
+            </div>
+
+            <!-- Historique Tab -->
+            <!-- ============== ONGLET CARTE ============== -->
+            <div id="tab-carte" class="tab-content">
+                <div class="card">
+                    <div class="card-header">
+                        <h3 class="card-title"><i class="fas fa-map-marked-alt"></i> Carte des codes postaux</h3>
+                        <div style="display: flex; gap: 0.4rem; flex-wrap: wrap;">
+                            <button class="btn btn-secondary btn-sm" id="toggleItinerairesBtn" onclick="toggleItineraires()" title="Afficher/masquer les lignes d'itinéraire">
+                                <i class="fas fa-route"></i> Itinéraires
+                            </button>
+                            <button class="btn btn-secondary btn-sm" onclick="refreshMap()" title="Mettre a jour la carte">
+                                <i class="fas fa-sync"></i> Actualiser
+                            </button>
+                        </div>
+                    </div>
+
+                    <div class="map-controls" id="mapControls">
+                        <span class="map-stat-pill"><i class="fas fa-calendar-day"></i> <span id="mapDateLabel">mercredi 23 septembre 2026</span></span>
+                        <span class="map-stat-pill"><i class="fas fa-users"></i> <strong id="mapLivreursCount">0</strong> livreur(s)</span>
+                        <span class="map-stat-pill"><i class="fas fa-map-pin"></i> <strong id="mapSecteursCount">0</strong> secteur(s) couvert(s)</span>
+                        <span class="map-stat-pill"><i class="fas fa-box"></i> <strong id="mapColisCount">0</strong> colis</span>
+                    </div>
+
+                    <div id="map-container">
+                        <div id="map-leaflet"></div>
+                    </div>
+
+                    <div class="map-legend" id="mapLegend">
+                        <strong style="color: var(--text); font-size: 0.95rem;"><i class="fas fa-palette"></i> Legende des livreurs</strong>
+                        <div class="map-legend-grid" id="mapLegendGrid"></div>
+                    </div>
+
+                    <div style="margin-top: 1rem; padding: 0.75rem 1rem; background: rgba(15, 184, 154, 0.08); border-left: 3px solid var(--primary); border-radius: var(--radius-sm); font-size: 0.85rem; color: var(--text-secondary);">
+                        <i class="fas fa-info-circle"></i> <strong>Astuce :</strong> Cliquez sur un secteur pour <strong>l'attribuer (ou le réattribuer)</strong> à un livreur. Les secteurs en pointillés gris ne sont pas encore attribués. La taille du cercle dépend du nombre de colis.
+                    </div>
+                </div>
+            </div>
+            <div id="tab-historique" class="tab-content">
+                <div class="card">
+                    <div class="card-header">
+                        <h3 class="card-title"><i class="fas fa-history"></i> Historique &amp; Salaires</h3>
+                        <div style="display: flex; gap: 0.75rem;">
+                            <button class="btn btn-primary" onclick="document.getElementById('recapMensuelInput').click()" data-testid="analyse-recap-btn">
+                                <i class="fas fa-calculator"></i> Analyser EPOD mensuel complet
+                            </button>
+                            <button class="btn btn-secondary" onclick="ouvrirDiagnostic()" title="État du module de réaffectation">
+                                <i class="fas fa-stethoscope"></i> Diagnostic
+                            </button>
+                            <button class="btn btn-success" onclick="lancerDetectionRenforts()" title="Repérer les journées livrées par plusieurs personnes et recompter les colis pour le livreur qui les a réellement livrés">
+                                <i class="fas fa-user-friends"></i> Détecter les renforts
+                            </button>
+                            <input type="file" id="recapMensuelInput" accept=".xlsx,.xls" style="display:none" onchange="handleRecapMensuelUpload(event)">
+                            <button class="btn btn-warning" onclick="openModal('dataManager')" data-testid="manage-data-btn">
+                                <i class="fas fa-database"></i> Gérer les données
+                            </button>
+                        </div>
+                    </div>
+
+                    <div style="margin-bottom:1rem;padding:0.8rem 1rem;background:#eff6ff;border-radius:8px;font-size:0.85rem;color:#1e40af;line-height:1.5">
+                        <b><i class="fas fa-info-circle"></i> Analyse EPOD mensuel complet :</b> importez le fichier export complet du mois (avec colonnes <i>Courier Name</i>, <i>Dispatching Plancode</i>, <i>Task Date</i>, <i>Task Status</i>). L'app calcule automatiquement les salaires par livreur selon leur catégorie, détecte les routes partagées et génère un rapport détaillé.
+                    </div>
+
+                    <!-- Upload EPOD -->
+                    <div class="upload-zone" id="uploadZoneEPOD" ondragover="handleEPODDragOver(event)" ondragleave="handleEPODDragLeave(event)" ondrop="handleEPODDrop(event)" onclick="document.getElementById('epodInput').click()">
+                        <i class="fas fa-file-excel"></i>
+                        <h4>Importer un fichier EPOD</h4>
+                        <p style="color: var(--text-secondary);">Glissez ou cliquez pour sélectionner</p>
+                        <input type="file" id="epodInput" accept=".xlsx,.xls,.csv" style="display: none;" onchange="handleEPODUpload(event)">
+                    </div>
+
+                    <div class="import-results" id="epodImportResults" style="display: none;">
+                        <h4><i class="fas fa-check-circle"></i> Import EPOD réussi</h4>
+                        <div class="import-summary" id="epodImportSummary"></div>
+                    </div>
+
+                    <!-- Navigation mois -->
+                    <div class="historique-nav-mois" style="display: flex; align-items: center; justify-content: space-between; margin: 1.5rem 0;">
+                        <button class="btn btn-secondary" onclick="changeHistoriqueMois(-1)">
+                            <i class="fas fa-chevron-left"></i> Mois précédent
+                        </button>
+                        <div style="text-align: center;">
+                            <h3 id="historiqueMonth" style="color: var(--primary);"></h3>
+                            <select class="form-select" id="historiqueMonthSelect" onchange="selectHistoriqueMois()"><option value="">-- Sélectionner --</option></select>
+                        </div>
+                        <button class="btn btn-secondary" onclick="changeHistoriqueMois(1)">
+                            Mois suivant <i class="fas fa-chevron-right"></i>
+                        </button>
+                        <button class="btn btn-secondary" onclick="ouvrirSecteursObserves()" title="Répartition réelle des livraisons par code postal, à partir de l'EPOD du mois">
+                            <i class="fas fa-map-location-dot"></i> Secteurs observés
+                        </button>
+                        <button class="btn btn-secondary" id="btnOuvrirTransferts" onclick="ouvrirListeTransferts()" title="Voir, modifier ou annuler les réaffectations de colis entre livreurs">
+                            <i class="fas fa-exchange-alt"></i> Transferts <span id="badgeTransferts"></span>
+                        </button>
+                    </div>
+
+                    <!-- Stats mensuelles -->
+                    <div class="stats-grid">
+                        <div class="stat-card">
+                            <div class="stat-value" id="histStatTotalColis">0</div>
+                            <div class="stat-label">Colis livrés</div>
+                        </div>
+                        <div class="stat-card">
+                            <div class="stat-value" id="histStatLivreurs">0</div>
+                            <div class="stat-label">Livreurs actifs</div>
+                        </div>
+                        <div class="stat-card">
+                            <div class="stat-value" id="histStatMoyenne">0</div>
+                            <div class="stat-label">Moyenne/livreur</div>
+                        </div>
+                        <div class="stat-card">
+                            <div class="stat-value" id="histStatJours">0</div>
+                            <div class="stat-label">Jours travaillés</div>
+                        </div>
+                        <div class="stat-card">
+                            <div class="stat-value" id="histStatTauxReussite">—</div>
+                            <div class="stat-label">Taux réussite</div>
+                        </div>
+                    </div>
+
+                    <!-- Alertes -->
+                    <div id="historiqueAlertes" style="display: block;"></div>
+
+                    <!-- v44 : tournées simultanées à trancher (rien si tout est traité).
+                         L'historique des transferts n'est PAS affiché ici : il se consulte
+                         à la demande via le bouton « Transferts » de la barre de mois. -->
+                    <div id="anomaliesTourneesBloc"></div>
+
+                    <!-- Liste des livreurs -->
+                    <div id="historiqueListLivreurs"></div>
+                </div>
+            </div>
+
+            <!-- Sync Tab -->
+            <div id="tab-controle" class="tab-content">
+                <div class="card">
+                    <div class="card-header">
+                        <h3 class="card-title"><i class="fas fa-clipboard-check"></i> Contrôle EPOD</h3>
+                        <div style="display:flex;gap:0.75rem;flex-wrap:wrap;">
+                            <button class="btn btn-primary" onclick="document.getElementById('ccFileInput').click()" data-testid="cc-import-btn">
+                                <i class="fas fa-file-import"></i> Importer un EPOD
+                            </button>
+                            <input type="file" id="ccFileInput" accept=".xlsx,.xls,.csv" style="display:none" onchange="ccHandleUpload(event)">
+                            <button class="btn btn-secondary" onclick="ccExportExcel()" id="ccExportAllBtn">
+                                <i class="fas fa-file-excel"></i> Export Excel complet
+                            </button>
+                            <button class="btn btn-danger" onclick="ccExportPdf()" id="ccPdfBtn">
+                                <i class="fas fa-file-pdf"></i> Rapport PDF
+                            </button>
+                        </div>
+                    </div>
+
+                    <div style="margin-bottom:1rem;padding:0.8rem 1rem;background:#eff6ff;border-radius:8px;font-size:0.85rem;color:#1e40af;line-height:1.5">
+                        <b><i class="fas fa-info-circle"></i> Un seul import lance toutes les analyses.</b>
+                        L'import EPOD de l'onglet <i>Historique &amp; Salaires</i> alimente automatiquement ce module.
+                        Vous pouvez aussi importer un fichier directement ici. Les résultats (anomalies, pénalités d'appel)
+                        sont <b>sauvegardés par mois</b> ; réimportez le fichier du mois pour retrouver le détail complet de chaque tableau.
+                    </div>
+
+                    <div style="display:flex;align-items:center;gap:0.75rem;flex-wrap:wrap;margin-bottom:1rem;">
+                        <label style="font-weight:700;"><i class="fas fa-calendar-alt"></i> Mois :</label>
+                        <select class="form-select" id="ccMonthSelect" onchange="ccSelectMonth()" style="min-width:180px;"><option value="">-- Aucune analyse --</option></select>
+                        <label style="font-weight:700;"><i class="fas fa-user"></i> Livreur :</label>
+                        <select class="form-select" id="ccLivreurFilter" onchange="ccChangeLivreur()" style="min-width:170px;"><option value="">Tous les livreurs</option></select>
+                        <button class="btn btn-sm btn-secondary" onclick="ccDeleteMonth()" title="Supprimer l'analyse du mois affiché"><i class="fas fa-trash"></i> Supprimer ce mois</button>
+                        <button class="btn btn-sm btn-danger" onclick="ccDeleteAll()" title="Effacer toutes les analyses Contrôle EPOD"><i class="fas fa-trash-can"></i> Tout effacer</button>
+                        <span id="ccStatus" style="font-size:0.85rem;color:var(--text-secondary);">Aucune analyse — importez un fichier EPOD.</span>
+                    </div>
+
+                    <div id="ccPills" style="display:flex;gap:0.5rem;flex-wrap:wrap;margin-bottom:1.25rem;">
+                        <button class="btn btn-sm btn-secondary" data-ccview="dashboard" onclick="ccSwitchView('dashboard')"><i class="fas fa-chart-pie"></i> Dashboard</button>
+                        <button class="btn btn-sm btn-primary" data-ccview="contacts" onclick="ccSwitchView('contacts')"><i class="fas fa-user"></i> Contacts</button>
+                        <button class="btn btn-sm btn-secondary" data-ccview="signfail" onclick="ccSwitchView('signfail')"><i class="fas fa-triangle-exclamation"></i> Sign Fail</button>
+                        <button class="btn btn-sm btn-secondary" data-ccview="calls" onclick="ccSwitchView('calls')"><i class="fas fa-phone"></i> Appels &amp; pénalités</button>
+                        <button class="btn btn-sm btn-secondary" data-ccview="nextday" onclick="ccSwitchView('nextday')"><i class="fas fa-truck-fast"></i> Next Day</button>
+                        <button class="btn btn-sm btn-secondary" data-ccview="control" onclick="ccSwitchView('control')"><i class="fas fa-bullseye"></i> Anomalies</button>
+                    </div>
+
+                    <!-- Vue Dashboard -->
+                    <div id="ccView-dashboard" class="cc-view" style="display: none;">
+                        <div class="stats-grid" id="ccKpis"><div class="stat-card"><div class="stat-icon"><i class="fas fa-inbox" style="color:var(--text-secondary);"></i></div><div class="stat-value" style="color:var(--text-secondary);">0</div><div class="stat-label">Lignes analysées</div></div></div>
+                        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:1rem;margin-top:1rem;">
+                            <div style="padding:1rem;background:var(--background-light);border-radius:var(--radius-sm);">
+                                <h4 style="margin:0 0 0.75rem;"><i class="fas fa-chart-bar" style="color:var(--primary);"></i> Anomalies principales</h4>
+                                <div id="ccChartAnomalies"><p style="font-size:0.82rem;color:var(--text-secondary);">Aucune donnée.</p></div>
+                            </div>
+                            <div style="padding:1rem;background:var(--background-light);border-radius:var(--radius-sm);">
+                                <h4 style="margin:0 0 0.75rem;"><i class="fas fa-user-tag" style="color:var(--primary);"></i> Top livreurs par anomalies</h4>
+                                <div id="ccChartDrivers"><p style="font-size:0.82rem;color:var(--text-secondary);">Aucune donnée.</p></div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Vue Contacts -->
+                    <div id="ccView-contacts" class="cc-view" style="">
+                        <div style="display:flex;gap:0.5rem;flex-wrap:wrap;align-items:center;margin-bottom:0.75rem;">
+                            <input class="form-input" id="ccContactSearch" placeholder="Rechercher contact, téléphone…" oninput="ccRenderContacts()" style="flex:1 1 220px;">
+                            <button class="btn btn-sm btn-secondary" onclick="ccExportCsv('contacts')"><i class="fas fa-download"></i> Export CSV</button>
+                        </div>
+                        <p style="font-size:0.82rem;color:var(--text-secondary);margin:0 0 0.5rem;">Colis dont le nom de contact ne permet pas d'identifier le client (vide, un seul nom ou prénom, initiales, identifiant, civilité seule) : numéro de stop, nom d'origine et email, par livreur. Importez le fichier « colis à livrer dans la journée » (statut En livraison) ; le bouton Copier prépare le message WhatsApp.</p>
+                        <div id="ccContactsNote"></div>
+                        <div style="overflow:auto;max-height:560px;border:1px solid var(--border-light);border-radius:8px;">
+                            <table id="ccContactsTable" style="width:100%;border-collapse:collapse;font-size:0.82rem;min-width:900px;"><tbody><tr><td style="padding:1.2rem;color:var(--text-secondary);">Aucune analyse pour ce mois. Importez un fichier EPOD (ici ou dans l'onglet Historique).</td></tr></tbody></table>
+                        </div>
+                    </div>
+
+                    <!-- Vue Sign Fail -->
+                    <div id="ccView-signfail" class="cc-view" style="display:none;">
+                        <div class="stats-grid" id="ccSignKpis" style="margin-bottom:0.75rem;"></div>
+                        <div style="display:flex;gap:0.5rem;flex-wrap:wrap;align-items:center;margin-bottom:0.75rem;">
+                            <input class="form-input" id="ccSignSearch" placeholder="Rechercher waybill, adresse, livreur…" oninput="ccRenderSign()" style="flex:1 1 220px;">
+                            <select class="form-select" id="ccSignFilter" onchange="ccRenderSign()">
+                                <option value="all">Toutes anomalies</option>
+                                <option value="gap">GAP &gt; seuil</option>
+                                <option value="contact0">Contact = 0</option>
+                                <option value="colis">Colis non trouvé</option>
+                                <option value="adresse">Adresse incorrecte</option>
+                            </select>
+                            <input class="form-input" id="ccGapThreshold" type="number" value="500" style="width:110px;" title="Seuil GAP (m)">
+                            <button class="btn btn-sm btn-primary" onclick="ccReanalyzeSign()"><i class="fas fa-rotate"></i> Analyser</button>
+                            <button class="btn btn-sm btn-secondary" onclick="ccExportCsv('badaddress')"><i class="fas fa-download"></i> Adresses incorrectes</button>
+                        </div>
+                        <div id="ccSignNote"></div>
+                        <div style="overflow:auto;max-height:560px;border:1px solid var(--border-light);border-radius:8px;">
+                            <table id="ccSignTable" style="width:100%;border-collapse:collapse;font-size:0.82rem;min-width:1100px;"><tbody><tr><td style="padding:1.2rem;color:var(--text-secondary);">Aucune analyse pour ce mois. Importez un fichier EPOD (ici ou dans l'onglet Historique).</td></tr></tbody></table>
+                        </div>
+                    </div>
+
+                    <!-- Vue Appels & pénalités -->
+                    <div id="ccView-calls" class="cc-view" style="display:none;">
+                        <div class="stats-grid" id="ccCallKpis" style="margin-bottom:0.75rem;"></div>
+                        <div style="display:flex;gap:0.5rem;flex-wrap:wrap;align-items:center;margin-bottom:0.75rem;">
+                            <input class="form-input" id="ccCallSearch" placeholder="Rechercher un livreur…" oninput="ccRenderCalls()" style="flex:1 1 220px;">
+                            <button class="btn btn-sm btn-secondary" onclick="ccExportCsv('calls')"><i class="fas fa-download"></i> Export CSV</button>
+                        </div>
+                        <p style="font-size:0.82rem;color:var(--text-secondary);margin:0 0 0.5rem;">
+                            Barème : ≥ 90 % conforme · 80–89 % neutre · 70–79 % pénalité 70 € · &lt; 70 % pénalité 90 €.
+                            <b>Affichage indicatif : les pénalités ne sont pas déduites des salaires.</b>
+                        </p>
+                        <div style="overflow:auto;max-height:560px;border:1px solid var(--border-light);border-radius:8px;">
+                            <table id="ccCallsTable" style="width:100%;border-collapse:collapse;font-size:0.85rem;min-width:700px;"><tbody><tr><td style="padding:1.2rem;color:var(--text-secondary);">Aucune analyse pour ce mois. Importez un fichier EPOD (ici ou dans l'onglet Historique).</td></tr></tbody></table>
+                        </div>
+                    </div>
+
+                    <!-- Vue Next Day -->
+                    <div id="ccView-nextday" class="cc-view" style="display:none;">
+                        <div class="stats-grid" id="ccNextKpis" style="margin-bottom:0.75rem;"></div>
+                        <div style="display:flex;gap:0.5rem;flex-wrap:wrap;align-items:center;margin-bottom:0.75rem;">
+                            <select class="form-select" id="ccDspFilter" onchange="ccChangerTypeNext()" style="min-width:230px;"><option value="tous">Tous</option></select>
+                            <button class="btn btn-sm btn-secondary" onclick="ccExportCsv('nextday')"><i class="fas fa-download"></i> Export CSV</button>
+                            <button class="btn btn-sm btn-danger" onclick="ccExportNextPdf()"><i class="fas fa-file-pdf"></i> PDF livreurs</button>
+                        </div>
+                        <div id="ccNextDrivers" style="display: block; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 0.6rem; margin-bottom: 1rem;"><p style="font-size:0.82rem;color:var(--text-secondary);">Importez le fichier de debrief du soir (échecs avec Action DSP) ou l'export du mois.</p></div>
+                        <div id="ccNextNote"></div>
+                        <div style="overflow:auto;max-height:560px;border:1px solid var(--border-light);border-radius:8px;">
+                            <table id="ccNextTable" style="width:100%;border-collapse:collapse;font-size:0.82rem;min-width:1000px;"></table>
+                        </div>
+                    </div>
+
+                    <!-- Vue Anomalies (Control Center) -->
+                    <div id="ccView-control" class="cc-view" style="display:none;">
+                        <div style="display:flex;gap:0.5rem;flex-wrap:wrap;align-items:center;margin-bottom:0.75rem;">
+                            <input class="form-input" id="ccControlSearch" placeholder="Rechercher dans les anomalies…" oninput="ccRenderControl()" style="flex:1 1 220px;">
+                            <select class="form-select" id="ccPriorityFilter" onchange="ccRenderControl()">
+                                <option value="all">Toutes priorités</option>
+                                <option value="high">🔴 Critique</option>
+                                <option value="med">🟠 Moyen</option>
+                                <option value="low">🟡 Faible</option>
+                            </select>
+                            <button class="btn btn-sm btn-secondary" onclick="ccExportCsv('control')"><i class="fas fa-download"></i> Export CSV</button>
+                        </div>
+                        <div id="ccControlNote"></div>
+                        <div style="overflow:auto;max-height:560px;border:1px solid var(--border-light);border-radius:8px;">
+                            <table id="ccControlTable" style="width:100%;border-collapse:collapse;font-size:0.82rem;min-width:1100px;"><tbody><tr><td style="padding:1.2rem;color:var(--text-secondary);">Aucune analyse pour ce mois. Importez un fichier EPOD (ici ou dans l'onglet Historique).</td></tr></tbody></table>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <div id="tab-inventaire" class="tab-content">
+                <div class="card">
+                    <div class="card-header">
+                        <h3 class="card-title"><i class="fas fa-boxes-stacked"></i> Inventaire centre de tri</h3>
+                        <div style="display:flex;gap:0.75rem;flex-wrap:wrap;">
+                            <button class="btn btn-primary" onclick="document.getElementById('invFileInput').click()" data-testid="inv-import-btn">
+                                <i class="fas fa-file-import"></i> Importer l'inventaire
+                            </button>
+                            <input type="file" id="invFileInput" accept=".xlsx,.xls" style="display:none" onchange="invHandleUpload(event)">
+                            <button class="btn btn-secondary" onclick="invExportCsv()"><i class="fas fa-download"></i> Export CSV</button>
+                            <button class="btn btn-danger" onclick="invExportPdf()"><i class="fas fa-file-pdf"></i> Rapport PDF</button>
+                            <button class="btn btn-sm btn-secondary" onclick="invClear()" title="Effacer l'inventaire enregistré"><i class="fas fa-trash"></i> Effacer</button>
+                        </div>
+                    </div>
+
+                    <div style="margin-bottom:1rem;padding:0.8rem 1rem;background:#eff6ff;border-radius:8px;font-size:0.85rem;color:#1e40af;line-height:1.5">
+                        <b><i class="fas fa-info-circle"></i> Fichier cumulatif mis à jour quotidiennement.</b>
+                        Chaque import remplace l'inventaire enregistré (le fichier contient déjà tout l'historique).
+                        Recherchez un numéro de colis pour savoir s'il figure dans l'inventaire, dans quelle catégorie,
+                        et à quelle date il a été renvoyé au centre de tri.
+                    </div>
+
+                    <div id="invStatus" style="font-size:0.85rem;color:var(--text-secondary);margin-bottom:0.9rem;"></div>
+                    <div class="stats-grid" id="invKpis" style="margin-bottom:1rem;"></div>
+
+                    <div style="display:flex;gap:0.5rem;flex-wrap:wrap;align-items:center;margin-bottom:0.75rem;">
+                        <input class="form-input" id="invSearch" placeholder="Rechercher un n° de colis (ex : DOFR9010…)" oninput="invRenderResults()" style="flex:2 1 260px;font-family:monospace;">
+                        <select class="form-select" id="invCat" onchange="invRenderResults()"><option value="">Toutes catégories</option></select>
+                        <select class="form-select" id="invAnnee" onchange="invOnAnnee()"><option value="">Toutes années</option></select>
+                        <select class="form-select" id="invMois" onchange="invOnMois()"><option value="">Tous mois</option></select>
+                        <select class="form-select" id="invJour" onchange="invRenderResults()"><option value="">Toutes dates</option></select>
+                        <select class="form-select" id="invGroupe" onchange="invRenderResults()" title="Regrouper le résumé">
+                            <option value="date">Résumé par date</option>
+                            <option value="mois">Résumé par mois</option>
+                            <option value="annee">Résumé par année</option>
+                            <option value="cat">Résumé par catégorie</option>
+                        </select>
+                        <button class="btn btn-sm btn-primary" onclick="invToggleBulk()" id="invBulkBtn" title="Vérifier une liste de colis d'un coup">
+                            <i class="fas fa-list-check"></i> Recherche multiple
+                        </button>
+                    </div>
+
+                    <div id="invBulkBox" style="display:none;margin-bottom:0.9rem;padding:0.85rem 1rem;background:var(--background-light);border:1px solid var(--border-light);border-radius:8px;">
+                        <div style="font-weight:700;margin-bottom:0.4rem;"><i class="fas fa-list-check" style="color:var(--primary);"></i> Vérification d'une liste de colis</div>
+                        <textarea id="invBulkInput" rows="5" class="form-input" style="width:100%;font-family:monospace;font-size:0.82rem;resize:vertical;" placeholder="Collez vos numéros de colis ici — un par ligne, ou séparés par des espaces / virgules / points-virgules.
+Ex :
+DOFR0000000000001HD
+CNFR0000000000002HD"></textarea>
+                        <div style="display:flex;gap:0.5rem;flex-wrap:wrap;margin-top:0.5rem;">
+                            <button class="btn btn-sm btn-primary" onclick="invBulkCheck()"><i class="fas fa-magnifying-glass"></i> Vérifier la liste</button>
+                            <button class="btn btn-sm btn-secondary" onclick="invBulkExportCsv()"><i class="fas fa-download"></i> Export vérification CSV</button>
+                            <button class="btn btn-sm btn-danger" onclick="invBulkExportPdf()"><i class="fas fa-file-pdf"></i> PDF vérification</button>
+                            <button class="btn btn-sm btn-secondary" onclick="document.getElementById('invBulkInput').value='';document.getElementById('invSearch').value='';invRenderResults();"><i class="fas fa-eraser"></i> Vider</button>
+                        </div>
+                    </div>
+
+                    <div id="invAnswer"></div>
+                    <div id="invGroups" style="margin-bottom:0.9rem;"></div>
+                    <div style="overflow:auto;max-height:560px;border:1px solid var(--border-light);border-radius:8px;">
+                        <table id="invTable" style="width:100%;border-collapse:collapse;font-size:0.84rem;min-width:700px;"></table>
+                    </div>
+                </div>
+            </div>
+
+            <div id="tab-sync" class="tab-content">
+                <div class="card">
+                    <div class="card-header">
+                        <h3 class="card-title"><i class="fas fa-clock-rotate-left"></i> Sauvegardes automatiques (instantanés)</h3>
+                        <button class="btn btn-sm btn-primary" onclick="snapshotCreer('manuelle').then(()=&gt;renderSnapshots())"><i class="fas fa-plus"></i> Créer maintenant</button>
+                    </div>
+                    <p style="font-size:0.82rem;color:var(--text-secondary);margin-bottom:0.7rem;">
+                        Un instantané complet de vos données est créé automatiquement <b>une fois par jour</b> et
+                        <b>avant chaque opération risquée</b> (effacement, import, restauration). Les 10 derniers sont conservés
+                        sur cet appareil (IndexedDB). La synchro Supabase ne garde que la <i>dernière</i> version — ces instantanés
+                        permettent de revenir en arrière après une erreur.
+                    </p>
+                    <div id="snapshotsList" style="font-size:0.86rem;"></div>
+                </div>
+                <div class="card">
+                    <div class="card-header">
+                        <h3 class="card-title"><i class="fas fa-hdd"></i> Stockage Local</h3>
+                    </div>
+                    <p id="localStorageInfo" style="color: var(--text-secondary); margin-bottom: 1rem;"></p>
+                    <div style="display: flex; gap: 1rem; flex-wrap: wrap;">
+                        <button class="btn btn-success" onclick="exportJSON()" data-testid="export-json-btn">
+                            <i class="fas fa-download"></i> Exporter JSON
+                        </button>
+                        <button class="btn btn-primary" onclick="document.getElementById('jsonImport').click()">
+                            <i class="fas fa-upload"></i> Importer JSON
+                        </button>
+                        <input type="file" id="jsonImport" accept=".json" style="display: none;" onchange="importJSON(event)">
+                        <button class="btn btn-danger" onclick="resetData()">
+                            <i class="fas fa-undo"></i> Réinitialiser
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Historique des sauvegardes -->
+                <div class="card">
+                    <div class="card-header">
+                        <h3 class="card-title"><i class="fas fa-clock"></i> Historique des sauvegardes</h3>
+                    </div>
+                    <div id="saveHistory"></div>
+                </div>
+
+                <!-- Section Partage -->
+                <div class="card admin-only" id="sectionPartage">
+                    <div class="card-header">
+                        <h3 class="card-title"><i class="fas fa-share-alt"></i> Partage d'Application</h3>
+                    </div>
+                    
+                    <p style="color: var(--text-secondary); margin-bottom: 1.5rem;">
+                        Générez un lien (et un QR code) pour partager l'adresse de l'application.
+                    </p>
+
+                    <div style="display: flex; gap: 1rem; flex-wrap: wrap; margin-bottom: 1.5rem;">
+                        <button class="btn btn-primary" onclick="generateShareLink()" data-testid="generate-link-btn">
+                            <i class="fas fa-link"></i> Générer le lien
+                        </button>
+                        
+                    </div>
+
+                    <div id="shareSection" class="share-section" style="display: none;">
+                        <h4 style="margin-bottom: 1rem;"><i class="fas fa-qrcode"></i> QR Code &amp; Lien de partage</h4>
+                        
+                        <div class="share-link">
+                            <input type="text" id="shareLink" readonly="">
+                            <button class="btn btn-sm btn-secondary" onclick="copyShareLink()" aria-label="Copier le lien" title="Copier le lien">
+                                <i class="fas fa-copy"></i>
+                            </button>
+                        </div>
+
+                        <div class="qr-container">
+                            <div id="qrcode"></div>
+                            <p style="margin-top: 1rem; font-size: 0.85rem; color: var(--text-secondary);">
+                                Scannez pour télécharger
+                            </p>
+                        </div>
+
+                        <div id="downloadStats" style="font-size: 0.9rem; color: var(--text-secondary);"></div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Aide Tab -->
+            <div id="tab-aide" class="tab-content">
+                <div class="card">
+                    <div class="card-header">
+                        <h3 class="card-title"><i class="fas fa-graduation-cap"></i> Tutoriel interactif</h3>
+                    </div>
+                    <p style="margin-bottom: 1rem; color: var(--text-secondary);">
+                        Si vous débutez avec l'application ou souhaitez vous remettre en mémoire son fonctionnement,
+                        vous pouvez relancer le tutoriel guidé à tout moment.
+                    </p>
+                    <div style="display: flex; gap: 0.5rem; flex-wrap: wrap;">
+                        <button class="btn btn-primary" onclick="resetTutorial()">
+                            <i class="fas fa-play-circle"></i> Lancer le tutoriel
+                        </button>
+                        <button class="btn btn-secondary" onclick="window.print()">
+                            <i class="fas fa-print"></i> Imprimer le manuel
+                        </button>
+                    </div>
+                </div>
+
+                <!-- ========== NOUVEAUTÉS v42 ========== -->
+                <div class="card" style="border-left: 4px solid var(--primary);">
+                    <div class="card-header">
+                        <h3 class="card-title"><i class="fas fa-sparkles" style="color: var(--primary);"></i> Nouveautés v42</h3>
+                    </div>
+                    <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 1rem;">
+                        <div style="padding: 1rem; background: var(--background-light); border-radius: var(--radius-sm); border-left: 3px solid var(--primary);">
+                            <div style="font-weight: 700; color: var(--primary); margin-bottom: 0.4rem;">
+                                <i class="fas fa-file-pdf"></i> Fiche tri PDF dense
+                            </div>
+                            <p style="font-size: 0.88rem; color: var(--text-secondary); margin: 0;">
+                                Le rapport PDF est désormais une fiche tri ultra-compacte sur une seule page,
+                                conçue pour être envoyée aux trieurs par WhatsApp ou email — chaque livreur sur
+                                une ligne, tous les CP visibles, aucun espace perdu.
+                            </p>
+                        </div>
+                        <div style="padding: 1rem; background: var(--background-light); border-radius: var(--radius-sm); border-left: 3px solid var(--warning);">
+                            <div style="font-weight: 700; color: var(--warning); margin-bottom: 0.4rem;">
+                                <i class="fas fa-exclamation-triangle"></i> Alerte sous-charge
+                            </div>
+                            <p style="font-size: 0.88rem; color: var(--text-secondary); margin: 0;">
+                                Lors de l'optimisation, si un livreur a moins de <strong>70 colis</strong> (seuil ajustable),
+                                vous recevez une alerte avec un bouton pour <strong>réassigner ses CP au livreur le plus proche</strong>
+                                géographiquement.
+                            </p>
+                        </div>
+                        <div style="padding: 1rem; background: var(--background-light); border-radius: var(--radius-sm); border-left: 3px solid var(--success);">
+                            <div style="font-weight: 700; color: var(--success); margin-bottom: 0.4rem;">
+                                <i class="fas fa-euro-sign"></i> Grille salariale enrichie
+                            </div>
+                            <p style="font-size: 0.88rem; color: var(--text-secondary); margin: 0;">
+                                Nouveaux paliers par défaut (0/80/108/120/150) + un <strong>supplément par colis</strong>
+                                au-delà du seuil (ex : 0,80 € par colis au-delà de 150). Tout est modifiable dans
+                                <em>Paramètres → Grille de salaire</em>.
+                            </p>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="card">
+                    <div class="card-header">
+                        <h3 class="card-title"><i class="fas fa-book"></i> Manuel d'utilisation</h3>
+                    </div>
+
+                    <h4 style="color: var(--primary); margin-bottom: 1rem;">Workflow type d'une journée</h4>
+
+                    <div class="tutorial-step">
+                        <div class="tutorial-number">1</div>
+                        <div class="tutorial-content">
+                            <h4>Configurer ses livreurs (une seule fois)</h4>
+                            <p>Dans <strong>Livreurs</strong> → "Ajouter un livreur". Saisissez nom, prénom, type de contrat
+                            (<em>salarié</em> = grille de salaire / <em>auto-entrepreneur</em> = € par colis), taux,
+                            et secteurs prioritaires. Vous pouvez les modifier à tout moment.</p>
+                        </div>
+                    </div>
+
+                    <div class="tutorial-step">
+                        <div class="tutorial-number">2</div>
+                        <div class="tutorial-content">
+                            <h4>Importer les prévisions du lendemain</h4>
+                            <p>Dans <strong>Prévisions</strong>, glissez votre fichier Excel/CSV avec les codes postaux
+                            et le nombre de colis prévus. La date de planification est par défaut <strong>J+1</strong> (demain).</p>
+                        </div>
+                    </div>
+
+                    <div class="tutorial-step">
+                        <div class="tutorial-number">3</div>
+                        <div class="tutorial-content">
+                            <h4>Optimiser la répartition</h4>
+                            <p>Dans <strong>Distribution</strong>, cliquez sur <strong>"Optimisation auto"</strong>.
+                            L'algorithme répartit les CP en équilibrant charge et géographie. Vous pouvez aussi
+                            ajuster manuellement par drag &amp; drop.</p>
+                            <p style="margin-top: 0.5rem; padding: 0.5rem 0.75rem; background: rgba(255,149,0,0.08); border-left: 3px solid var(--warning); border-radius: var(--radius-sm); font-size: 0.88rem;">
+                                <i class="fas fa-exclamation-triangle" style="color: var(--warning);"></i>
+                                <strong>Si un livreur a moins de 70 colis</strong>, l'écran d'aperçu affiche une alerte avec
+                                un bouton <em>"Réassigner au livreur le plus proche"</em>. Un clic suffit pour transférer
+                                ses CP au livreur géographiquement le plus proche.
+                            </p>
+                        </div>
+                    </div>
+
+                    <div class="tutorial-step">
+                        <div class="tutorial-number">4</div>
+                        <div class="tutorial-content">
+                            <h4>Générer la fiche tri PDF et l'envoyer aux trieurs</h4>
+                            <p>Dans <strong>Rapport</strong>, cliquez sur <strong>"Exporter PDF"</strong>. Le fichier
+                            <code>fiche-tri_YYYY-MM-DD.pdf</code> est généré : une seule page A4, ultra-dense.</p>
+                            <p>Envoyez-le directement par <strong>WhatsApp ou email</strong> aux trieurs — chaque livreur
+                            apparaît sur une ligne avec son nom, son total de colis et la liste complète de ses CP en chips colorées.</p>
+                        </div>
+                    </div>
+
+                    <div class="tutorial-step">
+                        <div class="tutorial-number">5</div>
+                        <div class="tutorial-content">
+                            <h4>Importer le rapport EPOD en fin de mois</h4>
+                            <p>Après les livraisons (typiquement en fin de mois), importez le fichier EPOD dans
+                            <strong>Historique &amp; Salaires</strong>. Les salaires sont calculés automatiquement
+                            selon le type de contrat de chaque livreur.</p>
+                        </div>
+                    </div>
+
+                    <div class="tutorial-step">
+                        <div class="tutorial-number">6</div>
+                        <div class="tutorial-content">
+                            <h4>Générer les factures</h4>
+                            <p>Dans <strong>Historique &amp; Salaires</strong>, cliquez sur <strong>"Générer Facture"</strong>
+                            pour chaque livreur. Le calcul applique automatiquement la grille salariale (salariés)
+                            ou le taux par colis (auto-entrepreneurs).</p>
+                        </div>
+                    </div>
+
+                    <hr style="margin: 2rem 0; border: none; border-top: 1px solid var(--border);">
+
+                    <h4 style="color: var(--primary); margin-bottom: 1rem;">Fonctionnalités avancées</h4>
+
+                    <details style="margin-bottom: 1rem;" open="">
+                        <summary style="cursor: pointer; font-weight: 600; padding: 0.75rem; background: var(--background); border-radius: var(--radius-sm);">
+                            <i class="fas fa-euro-sign"></i> Grille de salaire des salariés (v42)
+                        </summary>
+                        <div style="padding: 1rem; background: var(--background-light); border-radius: 0 0 var(--radius-sm) var(--radius-sm);">
+                            <p>Accessible via <strong>⚙ Paramètres → Grille de salaire</strong>.</p>
+                            <p style="margin-top: 0.5rem;"><strong>Grille par défaut (modifiable) :</strong></p>
+                            <table style="width: 100%; border-collapse: collapse; margin-top: 0.5rem; font-size: 0.9rem;">
+                                <thead>
+                                    <tr style="background: var(--background); border-bottom: 1px solid var(--border);">
+                                        <th style="text-align: left; padding: 0.4rem 0.6rem;">Nb colis livrés</th>
+                                        <th style="text-align: right; padding: 0.4rem 0.6rem;">Salaire de la journée</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    <tr><td style="padding: 0.3rem 0.6rem; border-bottom: 1px solid var(--border-light);">0 – 79 colis</td><td style="padding: 0.3rem 0.6rem; text-align: right; border-bottom: 1px solid var(--border-light);">0 €</td></tr>
+                                    <tr><td style="padding: 0.3rem 0.6rem; border-bottom: 1px solid var(--border-light);">80 – 107 colis</td><td style="padding: 0.3rem 0.6rem; text-align: right; border-bottom: 1px solid var(--border-light);"><strong>80 €</strong></td></tr>
+                                    <tr><td style="padding: 0.3rem 0.6rem; border-bottom: 1px solid var(--border-light);">108 – 119 colis</td><td style="padding: 0.3rem 0.6rem; text-align: right; border-bottom: 1px solid var(--border-light);"><strong>85 €</strong></td></tr>
+                                    <tr><td style="padding: 0.3rem 0.6rem; border-bottom: 1px solid var(--border-light);">120 – 149 colis</td><td style="padding: 0.3rem 0.6rem; text-align: right; border-bottom: 1px solid var(--border-light);"><strong>90 €</strong></td></tr>
+                                    <tr><td style="padding: 0.3rem 0.6rem; border-bottom: 1px solid var(--border-light);">150 colis</td><td style="padding: 0.3rem 0.6rem; text-align: right; border-bottom: 1px solid var(--border-light);"><strong>108 €</strong></td></tr>
+                                    <tr><td style="padding: 0.3rem 0.6rem;">Au-delà de 150</td><td style="padding: 0.3rem 0.6rem; text-align: right;"><strong>108 € + 0,80 €</strong> par colis supplémentaire</td></tr>
+                                </tbody>
+                            </table>
+                            <p style="margin-top: 0.75rem; padding: 0.5rem 0.75rem; background: rgba(15,184,154,0.08); border-left: 3px solid var(--primary); border-radius: var(--radius-sm); font-size: 0.88rem;">
+                                <strong>Exemple :</strong> un livreur fait 165 colis → 108 € + 15 × 0,80 € = <strong>120 €</strong> pour la journée.
+                            </p>
+                            <p style="margin-top: 0.75rem;"><strong>Personnalisation :</strong> ajoutez/supprimez des paliers, modifiez le seuil
+                            au-delà duquel le supplément s'applique (par défaut 150) et le montant du supplément (par défaut 0,80 €).</p>
+                        </div>
+                    </details>
+
+                    <details style="margin-bottom: 1rem;">
+                        <summary style="cursor: pointer; font-weight: 600; padding: 0.75rem; background: var(--background); border-radius: var(--radius-sm);">
+                            <i class="fas fa-user-tie"></i> Auto-entrepreneurs : tarif au colis
+                        </summary>
+                        <div style="padding: 1rem; background: var(--background-light); border-radius: 0 0 var(--radius-sm) var(--radius-sm);">
+                            <p>Pour les <strong>auto-entrepreneurs</strong>, le calcul est simple :
+                            <strong>nb de colis livrés × taux unitaire</strong>. Le taux par défaut est <strong>1,30 € / colis</strong>,
+                            modifiable au cas par cas dans la fiche du livreur.</p>
+                            <p style="margin-top: 0.5rem; padding: 0.5rem 0.75rem; background: rgba(15,184,154,0.08); border-left: 3px solid var(--primary); border-radius: var(--radius-sm); font-size: 0.88rem;">
+                                <strong>Exemple :</strong> 130 colis × 1,30 € = <strong>169 €</strong> pour la journée.
+                            </p>
+                        </div>
+                    </details>
+
+                    <details style="margin-bottom: 1rem;">
+                        <summary style="cursor: pointer; font-weight: 600; padding: 0.75rem; background: var(--background); border-radius: var(--radius-sm);">
+                            <i class="fas fa-exclamation-triangle"></i> Règle PUDO (anti-fraude)
+                        </summary>
+                        <div style="padding: 1rem; background: var(--background-light); border-radius: 0 0 var(--radius-sm) var(--radius-sm);">
+                            <p>Les colis déposés en PUDO (point relais) au lieu d'être livrés au client sont
+                            tolérés à hauteur de <strong>3 % du total mensuel</strong>.</p>
+                            <p style="margin-top: 0.5rem;"><strong>Si % PUDO &gt; 3 %</strong> : tous les colis PUDO du mois
+                            sont rémunérés à <strong>0,80 €</strong> au lieu du tarif normal (grille ou taux × colis).</p>
+                            <p style="margin-top: 0.5rem; font-size: 0.88rem; color: var(--text-secondary);">
+                                Le tarif PUDO est ajustable dans <em>Paramètres → Grille de salaire</em>.
+                            </p>
+                        </div>
+                    </details>
+
+                    <details style="margin-bottom: 1rem;">
+                        <summary style="cursor: pointer; font-weight: 600; padding: 0.75rem; background: var(--background); border-radius: var(--radius-sm);">
+                            <i class="fas fa-magic"></i> Optimisation automatique &amp; alerte sous-charge
+                        </summary>
+                        <div style="padding: 1rem; background: var(--background-light); border-radius: 0 0 var(--radius-sm) var(--radius-sm);">
+                            <p>L'algorithme propose deux modes :</p>
+                            <ul style="margin-left: 1.5rem; margin-top: 0.5rem;">
+                                <li><strong>Greedy</strong> : rapide (&lt; 1 s), recommandé pour &lt; 10 livreurs.</li>
+                                <li><strong>Greedy + Recuit simulé</strong> : optimal pour 10+ livreurs (2-5 s).</li>
+                            </ul>
+                            <p style="margin-top: 0.75rem;"><strong>⚠ Alerte sous-charge :</strong> si un livreur reçoit moins
+                            de <strong>70 colis</strong> (seuil ajustable dans Paramètres → Grille de salaire), une alerte
+                            apparaît dans l'aperçu avec un bouton <em>"Réassigner au livreur le plus proche"</em>.</p>
+                            <p style="margin-top: 0.5rem;">Un clic transfère automatiquement chaque CP du livreur sous-chargé
+                            au livreur dont le centroïde géographique est le plus proche du CP.</p>
+                        </div>
+                    </details>
+
+                    <details style="margin-bottom: 1rem;">
+                        <summary style="cursor: pointer; font-weight: 600; padding: 0.75rem; background: var(--background); border-radius: var(--radius-sm);">
+                            <i class="fas fa-file-pdf"></i> Fiche tri PDF (rapport pour les trieurs)
+                        </summary>
+                        <div style="padding: 1rem; background: var(--background-light); border-radius: 0 0 var(--radius-sm) var(--radius-sm);">
+                            <p>Bouton <strong>"Exporter PDF"</strong> dans l'onglet Rapport.</p>
+                            <p style="margin-top: 0.5rem;">Le fichier généré est conçu pour être <strong>envoyé tel quel par WhatsApp ou email</strong>
+                            aux trieurs : une seule page A4, mise en page horizontale par livreur (1 ligne = 1 livreur),
+                            avec le nom, le total de colis et toutes les chips CP·nb_colis. Aucun espace perdu.</p>
+                            <p style="margin-top: 0.5rem;"><strong>Orientation automatique :</strong></p>
+                            <ul style="margin-left: 1.5rem; margin-top: 0.3rem; font-size: 0.88rem;">
+                                <li>Portrait par défaut</li>
+                                <li>Paysage si beaucoup de livreurs avec beaucoup de secteurs chacun, ou ≥ 22 livreurs</li>
+                            </ul>
+                        </div>
+                    </details>
+
+                    <details style="margin-bottom: 1rem;">
+                        <summary style="cursor: pointer; font-weight: 600; padding: 0.75rem; background: var(--background); border-radius: var(--radius-sm);">
+                            <i class="fas fa-database"></i> Gestion des données EPOD
+                        </summary>
+                        <div style="padding: 1rem; background: var(--background-light); border-radius: 0 0 var(--radius-sm) var(--radius-sm);">
+                            <p>Dans <strong>Historique &amp; Salaires</strong>, "Gérer les données" permet de :</p>
+                            <ul style="margin-left: 1.5rem; margin-top: 0.5rem;">
+                                <li>Voir toutes les importations EPOD</li>
+                                <li>Supprimer une importation spécifique</li>
+                                <li>Modifier manuellement les données d'une journée</li>
+                                <li>Fusionner plusieurs imports</li>
+                            </ul>
+                            <p style="margin-top: 0.5rem;">L'import accepte les formats <strong>ligne par ligne</strong> (1 ligne = 1 colis)
+                            et <strong>agrégé</strong> (1 ligne = 1 livreur/jour), en français comme en anglais.</p>
+                        </div>
+                    </details>
+
+                    <details style="margin-bottom: 1rem;">
+                        <summary style="cursor: pointer; font-weight: 600; padding: 0.75rem; background: var(--background); border-radius: var(--radius-sm);">
+                            <i class="fas fa-file-invoice-dollar"></i> Facturation
+                        </summary>
+                        <div style="padding: 1rem; background: var(--background-light); border-radius: 0 0 var(--radius-sm) var(--radius-sm);">
+                            <p>Les factures intègrent automatiquement :</p>
+                            <ul style="margin-left: 1.5rem; margin-top: 0.5rem;">
+                                <li>Les informations complètes du livreur</li>
+                                <li>Le calcul selon le type de contrat (grille salariale ou colis × taux)</li>
+                                <li>Le détail journalier des livraisons</li>
+                                <li>Les mentions légales (TVA non applicable pour auto-entrepreneurs)</li>
+                                <li>Le supplément par colis au-delà du seuil (salariés, si applicable)</li>
+                            </ul>
+                            <p style="margin-top: 0.5rem;">Export PDF via "Exporter PDF" sur la facture, ou impression navigateur (Ctrl+P).</p>
+                        </div>
+                    </details>
+
+                    <details style="margin-bottom: 1rem;">
+                        <summary style="cursor: pointer; font-weight: 600; padding: 0.75rem; background: var(--background); border-radius: var(--radius-sm);">
+                            <i class="fas fa-palette"></i> Personnalisation du thème
+                        </summary>
+                        <div style="padding: 1rem; background: var(--background-light); border-radius: 0 0 var(--radius-sm) var(--radius-sm);">
+                            <p>Cliquez sur l'icône soleil/lune en haut à droite pour basculer entre :</p>
+                            <ul style="margin-left: 1.5rem; margin-top: 0.5rem;">
+                                <li><strong>Thème clair</strong> : interface lumineuse pour le travail de jour</li>
+                                <li><strong>Thème sombre</strong> : interface sombre pour réduire la fatigue oculaire</li>
+                            </ul>
+                            <p style="margin-top: 0.5rem;">Votre préférence est sauvegardée automatiquement.</p>
+                        </div>
+                    </details>
+
+                    <hr style="margin: 2rem 0; border: none; border-top: 1px solid var(--border);">
+
+                    <h4 style="color: var(--primary); margin-bottom: 1rem;">Raccourcis clavier</h4>
+                    <div style="display: grid; grid-template-columns: auto 1fr; gap: 0.5rem 1rem;">
+                        <kbd style="padding: 0.25rem 0.5rem; background: var(--background); border-radius: 4px; font-family: monospace;">Ctrl + S</kbd>
+                        <span>Sauvegarder</span>
+                        <kbd style="padding: 0.25rem 0.5rem; background: var(--background); border-radius: 4px; font-family: monospace;">Échap</kbd>
+                        <span>Fermer les modales</span>
+                        <kbd style="padding: 0.25rem 0.5rem; background: var(--background); border-radius: 4px; font-family: monospace;">Ctrl + P</kbd>
+                        <span>Imprimer (mode navigateur)</span>
+                    </div>
+                </div>
+            </div>
+
+            <!-- ============== ONGLET OPTIMISATION TERRAIN ============== -->
+            <div id="tab-terrain" class="tab-content">
+                <div class="terrain-page">
+                    <!-- ────── BARRE DU HAUT : import + recherche + filtres + actions ────── -->
+                    <div class="terrain-topbar">
+                        <div class="terrain-topbar-row">
+                            <label class="terrain-dropzone" id="terrain-dropZone" title="Importer un fichier EPOD">
+                                <input type="file" id="terrain-fileInput" accept=".xlsx,.xls,.csv" hidden="">
+                                <i class="fas fa-cloud-upload-alt"></i>
+                                <span id="terrain-dropLabel">Importer EPOD</span>
+                            </label>
+
+                            <div class="terrain-search">
+                                <i class="fas fa-search"></i>
+                                <input type="text" id="terrain-search" placeholder="Rechercher : ville, CP, tracking, adresse..." autocomplete="off">
+                                <button type="button" id="terrain-searchClear" onclick="terrainClearSearch()" title="Effacer">×</button>
+                            </div>
+
+                            <select class="terrain-filter" id="terrain-filterVille" onchange="terrainApplyFilters()" title="Filtrer par ville"><option value="">Toutes villes (212)</option></select>
+                            <select class="terrain-filter" id="terrain-filterCP" onchange="terrainApplyFilters()" title="Filtrer par code postal"><option value="">Tous CP (39)</option></select>
+                            <select class="terrain-filter" id="terrain-filterStatus" onchange="terrainApplyFilters()" title="Filtrer par statut"><option value="">Tous statuts (1)</option></select>
+                            <select class="terrain-filter" id="terrain-filterTour" onchange="terrainApplyFilters()" title="Filtrer par tournée"><option value="">Toutes tournées</option></select>
+
+                            <button class="terrain-btn-icon" id="terrain-btnResetFilters" onclick="terrainResetFilters()" title="Réinitialiser les filtres">
+                                <i class="fas fa-filter-circle-xmark"></i>
+                            </button>
+
+                            <span class="terrain-counter" id="terrain-counter" title="Colis visibles">0 colis</span>
+
+                            <button class="terrain-btn-icon terrain-btn-toggle" id="terrain-btnToggleSidebar" onclick="terrainToggleSidebar()" title="Replier / déplier la sidebar">
+                                <i class="fas fa-chevron-right"></i>
+                            </button>
+                        </div>
+
+                        <div class="terrain-topbar-row terrain-actions-row">
+                            <button class="terrain-btn has-depot" id="terrain-btnDepot" onclick="terrainPlaceDepot()" title="Placer le dépôt (point de départ des tournées)">
+                                <i class="fas fa-warehouse"></i> <span id="terrain-depotLabel">Dépôt placé</span>
+                            </button>
+                            <button class="terrain-btn" id="terrain-btnDepotClear" onclick="terrainClearDepot()" title="Supprimer le dépôt" style="">
+                                <i class="fas fa-times"></i>
+                            </button>
+                            <span class="terrain-sep"></span>
+                            <button class="terrain-btn primary" id="terrain-btnStartZone" onclick="terrainStartZone()">
+                                <i class="fas fa-draw-polygon"></i> Dessiner zone
+                            </button>
+                            <button class="terrain-btn" id="terrain-btnCloseZone" onclick="terrainCloseZone()" disabled="">
+                                <i class="fas fa-check"></i> Fermer zone
+                            </button>
+                            <button class="terrain-btn" id="terrain-btnCreateTour" onclick="terrainCreateTourFromZone()" disabled="">
+                                <i class="fas fa-plus-circle"></i> Créer tournée
+                            </button>
+                            <button class="terrain-btn" id="terrain-btnClearZone" onclick="terrainResetZone(true)">
+                                <i class="fas fa-eraser"></i> Effacer zone
+                            </button>
+                            <span class="terrain-sep"></span>
+                            <button class="terrain-btn" id="terrain-btnPropose" onclick="terrainProposeTours()">
+                                <i class="fas fa-magic"></i> Proposer
+                            </button>
+                            <input class="terrain-inp" type="number" id="terrain-nbTours" min="1" max="50" value="5" title="Nombre de tournées">
+                            <button class="terrain-btn" id="terrain-btnOptAll" onclick="terrainOptimizeAll()" disabled="">
+                                <i class="fas fa-bolt"></i> Optimiser
+                            </button>
+                            <button class="terrain-btn" id="terrain-btnGeocode" onclick="terrainGeocodeMissing()" style="display:none">
+                                <i class="fas fa-satellite-dish"></i> Géocoder
+                            </button>
+                            <span class="terrain-sep"></span>
+                            <button class="terrain-btn" id="terrain-btnExport" onclick="terrainExportAll()" disabled="">
+                                <i class="fas fa-download"></i> Export
+                            </button>
+                            <button class="terrain-btn danger" id="terrain-btnReset" onclick="terrainResetAll()">
+                                <i class="fas fa-trash"></i> Effacer tout
+                            </button>
+                            <div class="terrain-status-inline info" id="terrain-status"></div>
+                        </div>
+                    </div>
+
+                    <!-- ────── LAYOUT : carte plein écran + sidebar repliable ────── -->
+                    <div class="terrain-layout" id="terrain-layout">
+                        <div class="terrain-map-wrap">
+                            <div id="terrain-map"></div>
+                        </div>
+                        <aside class="terrain-side" id="terrain-side">
+                            <div class="terrain-side-head">
+                                <span><i class="fas fa-list-ul"></i> Tournées</span>
+                                <span id="terrain-toursCount" class="terrain-side-badge">0</span>
+                            </div>
+                            <div class="terrain-tour-list" id="terrain-tourList"><div class="terrain-empty">Dessinez une zone ou utilisez "Proposer N tournées".</div></div>
+                            <div class="terrain-side-head">
+                                <span><i class="fas fa-chart-pie"></i> Statistiques</span>
+                            </div>
+                            <div class="terrain-stats" id="terrain-stats">
+                                <div class="terrain-stat-row"><span>Colis chargés</span><b id="terrain-stat-total">0</b></div>
+                                <div class="terrain-stat-row"><span>Assignés</span><b id="terrain-stat-assigned">0</b></div>
+                                <div class="terrain-stat-row"><span>Non-assignés</span><b id="terrain-stat-unassigned">0</b></div>
+                                <div class="terrain-stat-row"><span>Tournées</span><b id="terrain-stat-tours">0</b></div>
+                                <div class="terrain-stat-row"><span>Distance totale</span><b id="terrain-stat-distance">0.0 km</b></div>
+                            </div>
+                        </aside>
+                    </div>
+                </div>
+            </div>
+            <!-- ============== FIN ONGLET OPTIMISATION TERRAIN ============== -->
+
+            <!-- ============== ONGLET MODE SCAN ============== -->
+            <div id="tab-scan" class="tab-content">
+                <div class="scan-page">
+                    <div class="scan-header">
+                        <div class="scan-header-left">
+                            <h2><i class="fas fa-qrcode"></i> Mode Scan</h2>
+                            <div class="scan-header-hint">
+                                <i class="fas fa-info-circle"></i>
+                                Pointez votre douchette sur un colis. Le résultat s'affichera ci-dessous.
+                                <span class="scan-status-led" id="scan-statusLed" title="État de la capture">●</span>
+                                <span id="scan-statusText">En attente du focus...</span>
+                            </div>
+                        </div>
+                        <div class="scan-header-right">
+                            <div class="scan-stats">
+                                <div class="scan-stat"><span class="scan-stat-num" id="scan-sessionCount">0</span><span class="scan-stat-lbl">scannés</span></div>
+                                <div class="scan-stat"><span class="scan-stat-num" id="scan-sessionFound">0</span><span class="scan-stat-lbl">trouvés</span></div>
+                                <div class="scan-stat"><span class="scan-stat-num" id="scan-sessionMissed">0</span><span class="scan-stat-lbl">échecs</span></div>
+                            </div>
+                            <button class="scan-btn scan-btn-cam" id="scan-btnCamera" onclick="scanToggleCamera()" title="Activer la caméra (smartphone)">
+                                <i class="fas fa-camera"></i> Caméra
+                            </button>
+                            <button class="scan-btn scan-btn-reset" onclick="scanResetSession()" title="Remettre les compteurs à zéro">
+                                <i class="fas fa-redo"></i>
+                            </button>
+                        </div>
+                    </div>
+
+                    <div class="scan-input-bar">
+                        <i class="fas fa-search"></i>
+                        <input type="text" id="scan-mainInput" placeholder="Scannez ou tapez le code-barres, puis appuyez sur Entrée" autocomplete="off" inputmode="none">
+                        <span class="scan-input-keep-focus" id="scan-focusBadge"><i class="fas fa-keyboard"></i> Auto-focus actif</span>
+                    </div>
+
+                    <div class="scan-camera-area" id="scan-cameraArea" style="display:none">
+                        <div id="scan-cameraInner"></div>
+                        <button class="scan-btn scan-btn-cam-close" onclick="scanToggleCamera()" title="Fermer la caméra">
+                            <i class="fas fa-times"></i>
+                        </button>
+                    </div>
+
+                    <div class="scan-result" id="scan-result"></div>
+                </div>
+            </div>
+            <!-- ============== FIN ONGLET MODE SCAN ============== -->
+
+            <!-- ============== FIN ONGLET OPTIMISATION TERRAIN (ancien commentaire) ============== -->
+
+            <!-- ============== FAB SCAN + MODALES ============== -->
+
+            <!-- Modale scan -->
+            <div class="terrain-modal-overlay" id="terrain-scanModal" onclick="if(event.target===this) terrainCloseScanner()">
+                <div class="terrain-modal terrain-modal-scan">
+                    <div class="terrain-modal-head">
+                        <div><i class="fas fa-qrcode"></i> Scanner un colis</div>
+                        <button type="button" class="terrain-modal-close" onclick="terrainCloseScanner()">×</button>
+                    </div>
+                    <div class="terrain-modal-body">
+                        <details class="terrain-scan-diagnostic" id="terrain-scanDiag">
+                            <summary><i class="fas fa-microchip"></i> Diagnostic technique</summary>
+                            <div class="terrain-scan-diagnostic-grid" id="terrain-scanDiagGrid"></div>
+                        </details>
+                        <div id="terrain-scanCamera" class="terrain-scan-camera"></div>
+                        <div id="terrain-scanError" class="terrain-scan-error" style="display:none"></div>
+                        <div class="terrain-scan-manual">
+                            <div class="terrain-scan-divider"><span>ou saisie manuelle</span></div>
+                            <div class="terrain-scan-input-row">
+                                <input type="text" id="terrain-scanManualInput" placeholder="Tracking number" autocomplete="off" inputmode="text">
+                                <button type="button" class="terrain-btn primary" onclick="terrainSubmitManualScan()">
+                                    <i class="fas fa-search"></i> Chercher
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Modale détails colis (apparait après scan) -->
+            <div class="terrain-modal-overlay" id="terrain-colisModal" onclick="if(event.target===this) terrainCloseColisModal()">
+                <div class="terrain-modal terrain-modal-colis">
+                    <div class="terrain-modal-head" id="terrain-colisModalHead">
+                        <div><i class="fas fa-box"></i> Détails du colis</div>
+                        <button type="button" class="terrain-modal-close" onclick="terrainCloseColisModal()">×</button>
+                    </div>
+                    <div class="terrain-modal-body" id="terrain-colisModalBody">
+                        <!-- contenu injecté dynamiquement -->
+                    </div>
+                    <div class="terrain-modal-actions" id="terrain-colisModalActions">
+                        <!-- boutons injectés dynamiquement -->
+                    </div>
+                </div>
+            </div>
+            <!-- ============== FIN FAB + MODALES ============== -->
+        </main>
+
+        <!-- Footer -->
+        <footer class="app-footer">
+            <div class="copyright-main">© 2026 Brahimi Sofiane – Tous droits réservés</div>
+            <div class="copyright-sub">Application de planification de livraisons • Toute reproduction ou distribution interdite sans autorisation.</div>
+        </footer>
+    </div>
+
+    <!-- Toast Container -->
+    <div class="toast-container" id="toastContainer"></div>
+
+    <!-- MODALS -->
+    <!-- Modal Ajouter Livreur (étendu) -->
+    <div class="modal-overlay" id="modalAddLivreur">
+        <div class="modal modal-lg">
+            <div class="modal-header">
+                <h3 class="modal-title"><i class="fas fa-user-plus" style="color: var(--primary); margin-right: 0.5rem;"></i> Nouveau Livreur</h3>
+                <button class="modal-close" onclick="closeModal('addLivreur')">×</button>
+            </div>
+            <form onsubmit="addLivreur(event)">
+                <!-- Informations de base -->
+                <h4 style="color: var(--primary); margin-bottom: 1rem; border-bottom: 1px solid var(--border); padding-bottom: 0.5rem;">
+                    <i class="fas fa-user"></i> Informations personnelles
+                </h4>
+                <div class="form-row">
+                    <div class="form-group">
+                        <label class="form-label">Nom *</label>
+                        <input type="text" class="form-input" id="newLivreurNom" placeholder="Nom" required="" data-testid="new-livreur-nom">
+                    </div>
+                    <div class="form-group">
+                        <label class="form-label">Prénom *</label>
+                        <input type="text" class="form-input" id="newLivreurPrenom" placeholder="Prénom" data-testid="new-livreur-prenom">
+                    </div>
+                </div>
+                <div class="form-row">
+                    <div class="form-group">
+                        <label class="form-label">Téléphone</label>
+                        <input type="tel" class="form-input" id="newLivreurTel" placeholder="06 XX XX XX XX">
+                    </div>
+                    <div class="form-group">
+                        <label class="form-label">Email</label>
+                        <input type="email" class="form-input" id="newLivreurEmail" placeholder="email@exemple.com">
+                    </div>
+                </div>
+
+                <!-- Informations contractuelles -->
+                <h4 style="color: var(--primary); margin: 1.5rem 0 1rem; border-bottom: 1px solid var(--border); padding-bottom: 0.5rem;">
+                    <i class="fas fa-file-contract"></i> Informations contractuelles
+                </h4>
+                <div class="form-row">
+                    <div class="form-group">
+                        <label class="form-label">Type de contrat *</label>
+                        <select class="form-select" id="newLivreurContrat" onchange="updateTauxLabel('new')" data-testid="new-livreur-contrat">
+                            <option value="auto-entrepreneur">Auto-entrepreneur (prix au colis)</option>
+                            <option value="salarie">Salarié (grille à paliers)</option>
+                            <option value="autoentrepreneur-vehicule">Auto-entrepreneur véhicule entreprise (grille +10€)</option>
+                        </select>
+                    </div>
+                    <div class="form-group">
+                        <label class="form-label" id="newTauxLabel">Taux (€/colis) *</label>
+                        <input type="number" class="form-input" id="newLivreurTaux" placeholder="1.40" step="0.01" min="0" value="1.40" data-testid="new-livreur-taux">
+                    </div>
+                </div>
+                <div class="form-row">
+                    <div class="form-group">
+                        <label class="form-label">Date début contrat</label>
+                        <input type="date" class="form-input" id="newLivreurDateContrat">
+                    </div>
+                    <div class="form-group">
+                        <label class="form-label">IBAN / Compte bancaire</label>
+                        <input type="text" class="form-input" id="newLivreurIBAN" placeholder="FR76 XXXX XXXX XXXX">
+                    </div>
+                </div>
+
+                <!-- Paramètres avancés -->
+                <details style="margin-top: 1.5rem;">
+                    <summary style="cursor: pointer; font-weight: 600; color: var(--primary);">
+                        <i class="fas fa-cog"></i> Paramètres avancés
+                    </summary>
+                    <div style="padding: 1rem; background: var(--background); border-radius: var(--radius-sm); margin-top: 0.5rem;">
+                        <div class="form-row">
+                            <div class="form-group">
+                                <label class="form-label">Plafond min. colis/jour</label>
+                                <input type="number" class="form-input" id="newLivreurMinColis" placeholder="80" value="80">
+                            </div>
+                            <div class="form-group">
+                                <label class="form-label">Plafond max. colis/jour</label>
+                                <input type="number" class="form-input" id="newLivreurMaxColis" placeholder="160" value="160">
+                            </div>
+                        </div>
+                        <div class="form-group">
+                            <label class="form-label">Secteurs prioritaires</label>
+                            <textarea class="form-input" id="newLivreurSecteurs" placeholder="Ex: 68000, 68100, 68200" rows="2"></textarea>
+                            <p class="form-hint">Séparez les codes postaux par des virgules</p>
+                        </div>
+                        <div class="form-group">
+                            <label class="form-label">Disponibilités</label>
+                            <div style="display: flex; gap: 0.5rem; flex-wrap: wrap;">
+                                <label style="display: flex; align-items: center; gap: 0.25rem; cursor: pointer;">
+                                    <input type="checkbox" id="newDispo_lun" checked=""> Lun
+                                </label>
+                                <label style="display: flex; align-items: center; gap: 0.25rem; cursor: pointer;">
+                                    <input type="checkbox" id="newDispo_mar" checked=""> Mar
+                                </label>
+                                <label style="display: flex; align-items: center; gap: 0.25rem; cursor: pointer;">
+                                    <input type="checkbox" id="newDispo_mer" checked=""> Mer
+                                </label>
+                                <label style="display: flex; align-items: center; gap: 0.25rem; cursor: pointer;">
+                                    <input type="checkbox" id="newDispo_jeu" checked=""> Jeu
+                                </label>
+                                <label style="display: flex; align-items: center; gap: 0.25rem; cursor: pointer;">
+                                    <input type="checkbox" id="newDispo_ven" checked=""> Ven
+                                </label>
+                                <label style="display: flex; align-items: center; gap: 0.25rem; cursor: pointer;">
+                                    <input type="checkbox" id="newDispo_sam" checked=""> Sam
+                                </label>
+                                <label style="display: flex; align-items: center; gap: 0.25rem; cursor: pointer;">
+                                    <input type="checkbox" id="newDispo_dim"> Dim
+                                </label>
+                            </div>
+                        </div>
+                        <div class="form-group">
+                            <label class="form-label">Notes internes</label>
+                            <textarea class="form-input" id="newLivreurNotes" placeholder="Notes internes..." rows="2"></textarea>
+                        </div>
+                    </div>
+                </details>
+
+                <!-- Prévisualisation du coût -->
+                <div style="background: var(--success-light); padding: 1rem; border-radius: var(--radius-sm); margin-top: 1.5rem; border: 1px solid var(--success);">
+                    <h4 style="color: var(--success); margin-bottom: 0.5rem;"><i class="fas fa-calculator"></i> Estimation du coût</h4>
+                    <p id="costPreview" style="font-size: 1.1rem;">Pour 100 colis : <strong>140.00 €</strong></p>
+                </div>
+
+                <div class="modal-actions">
+                    <button type="button" class="btn btn-secondary" onclick="closeModal('addLivreur')">Annuler</button>
+                    <button type="submit" class="btn btn-primary" data-testid="submit-new-livreur">
+                        <i class="fas fa-check"></i> Ajouter
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- Modal Modifier Livreur (étendu) -->
+    <div class="modal-overlay" id="modalEditLivreur">
+        <div class="modal modal-lg">
+            <div class="modal-header">
+                <h3 class="modal-title"><i class="fas fa-user-edit" style="color: var(--warning); margin-right: 0.5rem;"></i> Modifier Livreur</h3>
+                <button class="modal-close" onclick="closeModal('editLivreur')">×</button>
+            </div>
+            <form onsubmit="updateLivreur(event)">
+                <input type="hidden" id="editLivreurId" value="1788086389113">
+
+                <!-- Onglets de configuration -->
+                <div class="config-tabs">
+                    <button type="button" class="config-tab active" onclick="switchConfigTab('general')">
+                        <i class="fas fa-user"></i> Général
+                    </button>
+                    <button type="button" class="config-tab" onclick="switchConfigTab('contrat')">
+                        <i class="fas fa-file-contract"></i> Contrat
+                    </button>
+                    <button type="button" class="config-tab" onclick="switchConfigTab('avance')">
+                        <i class="fas fa-cog"></i> Avancé
+                    </button>
+                    <button type="button" class="config-tab" onclick="switchConfigTab('historique')">
+                        <i class="fas fa-history"></i> Historique
+                    </button>
+                </div>
+
+                <!-- Tab Général -->
+                <div id="configTabGeneral" class="config-tab-content" style="display: block;">
+                    <div class="form-row">
+                        <div class="form-group">
+                            <label class="form-label">Nom</label>
+                            <input type="text" class="form-input" id="editLivreurNom" required="">
+                        </div>
+                        <div class="form-group">
+                            <label class="form-label">Prénom</label>
+                            <input type="text" class="form-input" id="editLivreurPrenom">
+                        </div>
+                    </div>
+                    <div class="form-row">
+                        <div class="form-group">
+                            <label class="form-label">Téléphone</label>
+                            <input type="tel" class="form-input" id="editLivreurTel">
+                        </div>
+                        <div class="form-group">
+                            <label class="form-label">Email</label>
+                            <input type="email" class="form-input" id="editLivreurEmail">
+                        </div>
+                    </div>
+                    <div class="form-group">
+                        <label class="form-label" style="display: flex; align-items: center; gap: 1rem; cursor: pointer;">
+                            <input type="checkbox" id="editLivreurActif" style="width: 20px; height: 20px;">
+                            <span>Livreur actif</span>
+                        </label>
+                    </div>
+                </div>
+
+                <!-- Tab Contrat -->
+                <div id="configTabContrat" class="config-tab-content" style="display: none;">
+                    <div class="form-row">
+                        <div class="form-group">
+                            <label class="form-label">Type de contrat</label>
+                            <select class="form-select" id="editLivreurContrat" onchange="updateTauxLabel('edit')">
+                                <option value="auto-entrepreneur">Auto-entrepreneur (prix au colis)</option>
+                                <option value="salarie">Salarié (grille à paliers)</option>
+                                <option value="autoentrepreneur-vehicule">Auto-entrepreneur véhicule entreprise (grille +10€)</option>
+                            </select>
+                        </div>
+                        <div class="form-group">
+                            <label class="form-label" id="editTauxLabel">Taux (€/heure) — info uniquement, le salaire utilise la grille</label>
+                            <input type="number" class="form-input" id="editLivreurTaux" step="0.01" min="0" placeholder="11.65">
+                        </div>
+                    </div>
+                    <div class="form-row">
+                        <div class="form-group">
+                            <label class="form-label">Date début contrat</label>
+                            <input type="date" class="form-input" id="editLivreurDateContrat">
+                        </div>
+                        <div class="form-group">
+                            <label class="form-label">IBAN / Compte bancaire</label>
+                            <input type="text" class="form-input" id="editLivreurIBAN">
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Tab Avancé -->
+                <div id="configTabAvance" class="config-tab-content" style="display: none;">
+                    <div class="form-row">
+                        <div class="form-group">
+                            <label class="form-label">Plafond min. colis/jour</label>
+                            <input type="number" class="form-input" id="editLivreurMinColis">
+                        </div>
+                        <div class="form-group">
+                            <label class="form-label">Plafond max. colis/jour</label>
+                            <input type="number" class="form-input" id="editLivreurMaxColis">
+                        </div>
+                    </div>
+                    <div class="form-group">
+                        <label class="form-label">Secteurs prioritaires</label>
+                        <textarea class="form-input" id="editLivreurSecteurs" rows="2"></textarea>
+                        <p class="form-hint">Utilisez le drag &amp; drop dans l'onglet Distribution pour réorganiser</p>
+                    </div>
+                    <div class="form-group">
+                        <label class="form-label">Disponibilités</label>
+                        <div style="display: flex; gap: 0.5rem; flex-wrap: wrap;">
+                            <label style="display: flex; align-items: center; gap: 0.25rem; cursor: pointer;">
+                                <input type="checkbox" id="editDispo_lun"> Lun
+                            </label>
+                            <label style="display: flex; align-items: center; gap: 0.25rem; cursor: pointer;">
+                                <input type="checkbox" id="editDispo_mar"> Mar
+                            </label>
+                            <label style="display: flex; align-items: center; gap: 0.25rem; cursor: pointer;">
+                                <input type="checkbox" id="editDispo_mer"> Mer
+                            </label>
+                            <label style="display: flex; align-items: center; gap: 0.25rem; cursor: pointer;">
+                                <input type="checkbox" id="editDispo_jeu"> Jeu
+                            </label>
+                            <label style="display: flex; align-items: center; gap: 0.25rem; cursor: pointer;">
+                                <input type="checkbox" id="editDispo_ven"> Ven
+                            </label>
+                            <label style="display: flex; align-items: center; gap: 0.25rem; cursor: pointer;">
+                                <input type="checkbox" id="editDispo_sam"> Sam
+                            </label>
+                            <label style="display: flex; align-items: center; gap: 0.25rem; cursor: pointer;">
+                                <input type="checkbox" id="editDispo_dim"> Dim
+                            </label>
+                        </div>
+                    </div>
+                    <div class="form-group">
+                        <label class="form-label">Notes internes</label>
+                        <textarea class="form-input" id="editLivreurNotes" rows="2"></textarea>
+                    </div>
+                </div>
+
+                <!-- Tab Historique -->
+                <div id="configTabHistorique" class="config-tab-content" style="display: none;">
+                    <div id="livreurModificationHistory" style="max-height: 300px; overflow-y: auto;"></div>
+                </div>
+
+                <div class="modal-actions">
+                    <button type="button" class="btn btn-outline" onclick="duplicateLivreur()">
+                        <i class="fas fa-copy"></i> Dupliquer
+                    </button>
+                    <button type="button" class="btn btn-secondary" onclick="closeModal('editLivreur')">Annuler</button>
+                    <button type="submit" class="btn btn-primary">
+                        <i class="fas fa-save"></i> Sauvegarder
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- Modal Ajouter Prévision -->
+    <div class="modal-overlay" id="modalAddPrevision">
+        <div class="modal">
+            <div class="modal-header">
+                <h3 class="modal-title">Nouvelle Prévision</h3>
+                <button class="modal-close" onclick="closeModal('addPrevision')">×</button>
+            </div>
+            <p style="color: var(--primary); margin-bottom: 1.5rem; font-weight: 600;">
+                <i class="fas fa-calendar"></i> Date: <span id="previsionDate"></span>
+            </p>
+            <form onsubmit="addPrevision(event)">
+                <div class="form-group">
+                    <label class="form-label">Code Postal</label>
+                    <input type="text" class="form-input" id="newPrevisionCP" placeholder="Ex: 68000" required="">
+                </div>
+                <div class="form-group">
+                    <label class="form-label">Nombre de colis</label>
+                    <input type="number" class="form-input" id="newPrevisionColis" placeholder="Ex: 50" min="1" required="">
+                </div>
+                <div class="modal-actions">
+                    <button type="button" class="btn btn-secondary" onclick="closeModal('addPrevision')">Annuler</button>
+                    <button type="submit" class="btn btn-primary">Ajouter</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- Modal Gestionnaire de données -->
+    <div class="modal-overlay" id="modalDataManager">
+        <div class="modal modal-lg">
+            <div class="modal-header">
+                <h3 class="modal-title"><i class="fas fa-database" style="color: var(--warning); margin-right: 0.5rem;"></i> Gestionnaire de Données</h3>
+                <button class="modal-close" onclick="closeModal('dataManager')">×</button>
+            </div>
+            
+            <div class="alert alert-info">
+                <i class="fas fa-info-circle"></i>
+                <span>Gérez ici toutes vos importations EPOD. Vous pouvez supprimer, modifier ou fusionner les données.</span>
+            </div>
+
+            <h4 style="margin: 1.5rem 0 1rem; color: var(--primary);">
+                <i class="fas fa-list"></i> Importations EPOD
+            </h4>
+
+            <div class="data-manager-list" id="dataManagerList">
+                <!-- Liste générée dynamiquement -->
+            </div>
+
+            <hr style="margin: 1.5rem 0; border: none; border-top: 1px solid var(--border);">
+
+            <h4 style="margin-bottom: 1rem; color: var(--primary);">
+                <i class="fas fa-edit"></i> Modifier une journée
+            </h4>
+            <div class="form-row">
+                <div class="form-group">
+                    <label class="form-label">Date</label>
+                    <input type="date" class="form-input" id="editDataDate">
+                </div>
+                <div class="form-group">
+                    <label class="form-label">Livreur</label>
+                    <select class="form-select" id="editDataLivreur"><option value="">-- Sélectionner --</option></select>
+                </div>
+            </div>
+            <div class="form-row">
+                <div class="form-group">
+                    <label class="form-label">Colis livrés</label>
+                    <input type="number" class="form-input" id="editDataLivres" min="0">
+                </div>
+                <div class="form-group">
+                    <label class="form-label">Colis prévus</label>
+                    <input type="number" class="form-input" id="editDataPrevus" min="0">
+                </div>
+            </div>
+            <button class="btn btn-warning" onclick="applyDataEdit()">
+                <i class="fas fa-save"></i> Appliquer la modification
+            </button>
+
+            <div class="modal-actions">
+                <button class="btn btn-danger" onclick="clearHistoriqueEPOD()">
+                    <i class="fas fa-trash"></i> Effacer tout l'historique
+                </button>
+                <button class="btn btn-success" onclick="exportHistoriqueJSON()">
+                    <i class="fas fa-download"></i> Exporter corrections
+                </button>
+                <button class="btn btn-secondary" onclick="closeModal('dataManager')">Fermer</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Modal Base de la recherche colis -->
+    <div class="modal-overlay" id="modalRechercheBase">
+        <div class="modal" style="max-width: 680px;">
+            <div class="modal-header">
+                <h3 class="modal-title"><i class="fas fa-database" style="color: var(--primary); margin-right: 0.5rem;"></i> Historique de la recherche</h3>
+                <button class="modal-close" onclick="closeModal('rechercheBase')" aria-label="Fermer">×</button>
+            </div>
+            <div id="rcBaseContenu"></div>
+        </div>
+    </div>
+
+    <!-- Modal Facture -->
+    <div class="modal-overlay" id="modalFacture">
+        <div class="modal modal-facture">
+            <div class="modal-header">
+                <h3 class="modal-title"><i class="fas fa-file-invoice-dollar" style="color: var(--primary); margin-right: 0.5rem;"></i> Générer une Facture</h3>
+                <button class="modal-close" onclick="closeModal('facture')">×</button>
+            </div>
+
+            <!-- Onglets Édition / Aperçu -->
+            <div class="facture-sections">
+                <button class="facture-section-btn active" id="btnSectionEdit" onclick="switchFactureSection('edit')">
+                    <i class="fas fa-edit"></i> Éditer
+                </button>
+                <button class="facture-section-btn" id="btnSectionPreview" onclick="switchFactureSection('preview')">
+                    <i class="fas fa-eye"></i> Aperçu
+                </button>
+            </div>
+
+            <!-- Section Édition -->
+            <div id="factureSectionEdit">
+
+                <!-- Émetteur -->
+                <div class="facture-edit-form">
+                    <h4><i class="fas fa-building"></i> Émetteur (votre entreprise)</h4>
+                    <div class="facture-edit-grid">
+                        <div>
+                            <label class="facture-edit-label">Nom entreprise</label>
+                            <input class="facture-edit-input" id="fe_emetteurNom" value="" placeholder="Votre nom / société">
+                        </div>
+                        <div>
+                            <label class="facture-edit-label">SIREN</label>
+                            <input class="facture-edit-input" id="fe_siren" value="" placeholder="SIREN">
+                        </div>
+                        <div>
+                            <label class="facture-edit-label">Adresse</label>
+                            <input class="facture-edit-input" id="fe_emetteurAdresse" value="" placeholder="Adresse">
+                        </div>
+                        <div>
+                            <label class="facture-edit-label">Ville</label>
+                            <input class="facture-edit-input" id="fe_emetteurVille" value="" placeholder="Code postal et ville">
+                        </div>
+                        <div>
+                            <label class="facture-edit-label">Pays</label>
+                            <input class="facture-edit-input" id="fe_emetteurPays" value="FR">
+                        </div>
+                        <div>
+                            <label class="facture-edit-label">N° TVA intracommunautaire</label>
+                            <input class="facture-edit-input" id="fe_tva" value="" placeholder="N° TVA intracom.">
+                        </div>
+                        <div class="full-width">
+                            <label class="facture-edit-label">IBAN (optionnel - figure dans le bloc règlement du PDF)</label>
+                            <input class="facture-edit-input" id="fe_iban" value="" placeholder="FR76 1234 5678 9012 3456 7890 123">
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Destinataire -->
+                <div class="facture-edit-form">
+                    <h4><i class="fas fa-truck"></i> Destinataire (client)</h4>
+                    <div class="facture-edit-grid">
+                        <div>
+                            <label class="facture-edit-label">Nom / Entreprise</label>
+                            <input class="facture-edit-input" id="fe_destNom" value="" placeholder="Nom du destinataire">
+                        </div>
+                        <div>
+                            <label class="facture-edit-label">Adresse</label>
+                            <input class="facture-edit-input" id="fe_destAdresse" value="" placeholder="Adresse du destinataire">
+                        </div>
+                        <div>
+                            <label class="facture-edit-label">Code postal + Ville</label>
+                            <input class="facture-edit-input" id="fe_destVille" value="" placeholder="Code postal et ville">
+                        </div>
+                        <div>
+                            <label class="facture-edit-label">Pays</label>
+                            <input class="facture-edit-input" id="fe_destPays" value="France">
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Facture -->
+                <div class="facture-edit-form">
+                    <h4><i class="fas fa-hashtag"></i> Informations de la facture</h4>
+                    <div class="facture-edit-grid">
+                        <div>
+                            <label class="facture-edit-label">Type de document</label>
+                            <select class="facture-edit-input" id="fe_type">
+                                <option value="facture">Facture</option>
+                                <option value="avoir">Avoir</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label class="facture-edit-label">Numéro</label>
+                            <input class="facture-edit-input" id="fe_numero" value="">
+                        </div>
+                        <div>
+                            <label class="facture-edit-label">Date d'émission</label>
+                            <input type="date" class="facture-edit-input" id="fe_dateEmission">
+                        </div>
+                        <div>
+                            <label class="facture-edit-label">Règlement</label>
+                            <input class="facture-edit-input" id="fe_reglement" value="À réception">
+                        </div>
+                        <div class="full-width">
+                            <label class="facture-edit-label">Désignation de la prestation</label>
+                            <input class="facture-edit-input" id="fe_designation" value="Livraison Petits Colis">
+                        </div>
+                        <div>
+                            <label class="facture-edit-label">Salaire brut (€)</label>
+                            <input type="number" class="facture-edit-input" id="fe_montant" step="0.01" oninput="recalculerNetFacture()">
+                        </div>
+                        <div>
+                            <label class="facture-edit-label">Gasoil consommé (€) <span style="color:var(--text-secondary);font-weight:400;font-size:0.75rem;">— déduit</span></label>
+                            <input type="number" class="facture-edit-input" id="fe_gasoil" step="0.01" value="0" min="0" oninput="recalculerNetFacture()">
+                        </div>
+                        <div>
+                            <label class="facture-edit-label">Pénalités (€) <span style="color:var(--text-secondary);font-weight:400;font-size:0.75rem;">— déduites</span></label>
+                            <input type="number" class="facture-edit-input" id="fe_penalites" step="0.01" value="0" min="0" oninput="recalculerNetFacture()">
+                        </div>
+                        <div>
+                            <label class="facture-edit-label">Frais divers (€) <span style="color:var(--primary);font-weight:400;font-size:0.75rem;">— ajoutés au total</span></label>
+                            <input type="number" class="facture-edit-input" id="fe_fraisDivers" step="0.01" value="0" min="0" oninput="recalculerNetFacture()">
+                        </div>
+                        <div>
+                            <label class="facture-edit-label">Net à payer (€) <span style="color:var(--success);font-weight:700;font-size:0.75rem;">= brut − gasoil − pénalités</span></label>
+                            <input type="number" class="facture-edit-input" id="fe_netAPayer" step="0.01" readonly="" style="background:rgba(45,212,163,0.08);color:var(--success);font-weight:700;font-size:1.05rem;">
+                        </div>
+                        <div>
+                            <label class="facture-edit-label">Taux TVA (%) <span style="color:var(--text-secondary);font-weight:400;font-size:0.75rem;">— mettre 0 si auto-entrepreneur en franchise</span></label>
+                            <input type="number" class="facture-edit-input" id="fe_tvaTaux" step="0.1" value="0" min="0" max="100" oninput="recalculerNetFacture()">
+                        </div>
+                        <div>
+                            <label class="facture-edit-label">Total TTC (€) <span style="color:var(--primary);font-weight:700;font-size:0.75rem;">= net × (1 + TVA%)</span></label>
+                            <input type="number" class="facture-edit-input" id="fe_totalTTC" step="0.01" readonly="" style="background:rgba(15,184,154,0.10);color:var(--primary);font-weight:700;font-size:1.05rem;">
+                        </div>
+                        <div>
+                            <label class="facture-edit-label">Filigrane</label>
+                            <select class="facture-edit-input" id="fe_filigrane">
+                                <option value="">Aucun</option>
+                                <option value="CONFIDENTIEL">CONFIDENTIEL</option>
+                                <option value="DUPLICATA">DUPLICATA</option>
+                                <option value="BROUILLON">BROUILLON</option>
+                            </select>
+                        </div>
+                    </div>
+                </div>
+
+                <div style="display:flex; justify-content:flex-end;">
+                    <button class="btn btn-primary" onclick="switchFactureSection('preview'); renderFactureFromForm()">
+                        <i class="fas fa-eye"></i> Voir l'aperçu
+                    </button>
+                </div>
+            </div>
+
+            <!-- Section Aperçu -->
+            <div id="factureSectionPreview" style="display:none;">
+                <div id="factureContent"></div>
+            </div>
+
+            <div class="modal-actions no-print">
+                <button class="btn btn-secondary" onclick="closeModal('facture')">Fermer</button>
+                <button class="btn btn-outline" onclick="switchFactureSection('edit')" id="btnRetourEdit" style="display:none;">
+                    <i class="fas fa-arrow-left"></i> Modifier
+                </button>
+                <button class="btn btn-success" onclick="exportFacturePDF()" id="btnExportPDF" style="display:none;">
+                    <i class="fas fa-file-pdf"></i> Exporter PDF
+                </button>
+                <button class="btn btn-primary" onclick="printFacture()" id="btnPrintFacture" style="display:none;">
+                    <i class="fas fa-print"></i> Imprimer
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- ============== TUTORIEL ONBOARDING ============== -->
+    <div class="tutorial-overlay" id="tutorialOverlay"></div>
+    <div class="tutorial-spotlight" id="tutorialSpotlight"></div>
+    <div class="tutorial-tooltip" id="tutorialTooltip">
+        <span class="tutorial-step-badge" id="tutorialBadge">ETAPE 1</span>
+        <h4 id="tutorialTitle"><i class="fas fa-info-circle"></i> Titre</h4>
+        <p id="tutorialContent">Contenu</p>
+        <div class="tutorial-actions">
+            <button class="tutorial-btn-skip" onclick="endTutorial(false)">Passer</button>
+            <span class="tutorial-progress" id="tutorialProgress">1 / 7</span>
+            <div style="display: flex; gap: 0.5rem;">
+                <button class="tutorial-btn-prev" id="tutorialPrev" onclick="prevTutorialStep()">
+                    <i class="fas fa-arrow-left"></i> Precedent
+                </button>
+                <button class="tutorial-btn-next" id="tutorialNext" onclick="nextTutorialStep()">
+                    Suivant <i class="fas fa-arrow-right"></i>
+                </button>
+            </div>
+        </div>
+    </div>
+    <div class="tutorial-welcome" id="tutorialWelcome">
+        <i class="fas fa-rocket welcome-icon"></i>
+        <h2>Bienvenue dans Planification Livraisons !</h2>
+        <p>Cette application vous aide à planifier, distribuer et suivre les tournées de livraison de votre équipe en quelques minutes.</p>
+        <p style="text-align: left;"><strong>Au programme :</strong></p>
+        <ul>
+            <li>Ajouter vos livreurs</li>
+            <li>Importer vos prévisions Excel</li>
+            <li>Distribuer les secteurs</li>
+            <li>Générer un rapport</li>
+            <li>Sauvegarder vos données</li>
+        </ul>
+        <p style="font-size: 0.9rem; opacity: 0.8;">Durée : environ 2 minutes</p>
+        <div class="welcome-actions">
+            <button class="tutorial-btn-skip" onclick="endTutorial(false)">Passer le tutoriel</button>
+            <button class="tutorial-btn-next" onclick="startTutorialSteps()">
+                Commencer <i class="fas fa-arrow-right"></i>
+            </button>
+        </div>
+    </div>
+
+
+    <!-- Modale de sélection des tournées -->
+    <div class="modal-overlay" id="selectionTourneesModal">
+        <div class="modal" style="max-width: 720px; max-height: 85vh; display: flex; flex-direction: column;">
+            <div class="modal-header">
+                <h3 class="modal-title"><i class="fas fa-truck-fast"></i> Tournées détectées</h3>
+                <button class="modal-close" onclick="fermerModaleSelectionTournees()">×</button>
+            </div>
+            <div class="modal-body" style="overflow-y: auto; flex: 1;">
+                <p style="color: var(--text-secondary); font-size: 0.92rem; margin-bottom: 0.4rem; font-weight: 600;">
+                    <span id="selectionTourneesTotal">—</span>
+                </p>
+                <p style="color: var(--text-secondary); font-size: 0.85rem; margin-bottom: 1rem;">
+                    Cochez les tournées à importer pour le <strong id="selectionTourneesDate">—</strong>.
+                </p>
+                <div style="margin-bottom: 0.85rem; display: flex; gap: 0.5rem;">
+                    <button class="btn btn-secondary btn-sm" onclick="toutCocherTournees(true)">
+                        <i class="fas fa-check-double"></i> Tout cocher
+                    </button>
+                    <button class="btn btn-secondary btn-sm" onclick="toutCocherTournees(false)">
+                        <i class="fas fa-times"></i> Tout décocher
+                    </button>
+                </div>
+                <div id="selectionTourneesList"></div>
+            </div>
+            <div class="modal-footer">
+                <button class="btn btn-secondary" onclick="fermerModaleSelectionTournees()">Annuler</button>
+                <button class="btn btn-primary" onclick="validerImportTournees()">
+                    <i class="fas fa-download"></i> Importer la sélection
+                </button>
+            </div>
+        </div>
+    </div>
+
+
+    <!-- ============== MODALE OPTIMISATION AUTO ============== -->
+    <div class="modal-overlay" id="optimisationModal">
+        <div class="modal" style="max-width: 760px; max-height: 90vh; display: flex; flex-direction: column;">
+            <div class="modal-header">
+                <h3 class="modal-title"><i class="fas fa-magic"></i> Optimisation automatique des tournées</h3>
+                <button class="modal-close" onclick="fermerModaleOptimisation()">×</button>
+            </div>
+            <div class="modal-body" style="overflow-y: auto; flex: 1;">
+
+                <!-- Étape 1 : Paramètres -->
+                <div id="optStep1" style="padding-bottom: 1rem;">
+                    <p style="color: var(--text-secondary); margin-bottom: 1rem; font-size: 0.92rem;">
+                        L'algorithme va répartir automatiquement les CP entre les livreurs actifs en équilibrant
+                        les colis et en respectant la cohérence géographique.
+                    </p>
+
+                    <div id="optResume" style="padding: 0.85rem 1rem; background: rgba(15,184,154,0.08); border-left: 3px solid var(--primary); border-radius: var(--radius-sm); margin-bottom: 1.25rem; font-size: 0.9rem; color: var(--text);"></div>
+
+                    <h4 style="margin: 1rem 0 0.5rem 0; color: var(--text); font-size: 0.95rem;">
+                        <i class="fas fa-sliders-h" style="color: var(--primary);"></i> Paramètres
+                    </h4>
+
+                    <!-- Slider équilibre <-> proximité -->
+                    <div style="margin-bottom: 1rem;">
+                        <label style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.4rem; font-size: 0.88rem;">
+                            <strong>Priorité :</strong>
+                            <span id="optPoidsLabel" style="color: var(--primary); font-weight: 600;">Équilibre des colis</span>
+                        </label>
+                        <input type="range" id="optPoidsSlider" min="0" max="200" value="50" step="10" oninput="updatePoidsLabel(this.value)" style="width: 100%; cursor: pointer;">
+                        <div style="display: flex; justify-content: space-between; font-size: 0.75rem; color: var(--text-secondary); margin-top: 0.2rem;">
+                            <span>Équilibre colis</span>
+                            <span>Mixte</span>
+                            <span>Proximité géo.</span>
+                        </div>
+                    </div>
+
+                    <!-- Plafond colis -->
+                    <div style="margin-bottom: 1rem;">
+                        <label style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.4rem; font-size: 0.88rem;">
+                            <strong>Plafond colis par livreur :</strong>
+                            <span id="optPlafondLabel" style="color: var(--primary); font-weight: 600;">160</span>
+                        </label>
+                        <input type="range" id="optPlafondSlider" min="50" max="300" value="160" step="10" oninput="document.getElementById('optPlafondLabel').textContent = this.value" style="width: 100%; cursor: pointer;">
+                        <small style="color: var(--text-secondary);">L'algo essaie de ne pas dépasser ce nombre par livreur (pénalité forte au-delà)</small>
+                    </div>
+
+                    <!-- Mode -->
+                    <div style="margin-bottom: 1rem;">
+                        <label style="display: block; margin-bottom: 0.4rem; font-size: 0.88rem;"><strong>Mode :</strong></label>
+                        <label style="display: flex; align-items: center; padding: 0.4rem; border-radius: var(--radius-sm); cursor: pointer; margin-bottom: 0.2rem;">
+                            <input type="radio" name="optMode" value="replace" checked="" style="margin-right: 0.5rem;">
+                            <span><strong>Remplacer</strong> les attributions actuelles</span>
+                        </label>
+                        <label style="display: flex; align-items: center; padding: 0.4rem; border-radius: var(--radius-sm); cursor: pointer;">
+                            <input type="radio" name="optMode" value="add" style="margin-right: 0.5rem;">
+                            <span><strong>Compléter</strong> : ne touche pas aux CP déjà attribués</span>
+                        </label>
+                    </div>
+
+                    <!-- Algorithme -->
+                    <div style="margin-bottom: 1.25rem;">
+                        <label style="display: block; margin-bottom: 0.4rem; font-size: 0.88rem;"><strong>Algorithme :</strong></label>
+                        <label style="display: flex; align-items: center; padding: 0.4rem; border-radius: var(--radius-sm); cursor: pointer; margin-bottom: 0.2rem;">
+                            <input type="radio" name="optAlgo" value="greedy" style="margin-right: 0.5rem;">
+                            <span><strong>Greedy</strong> rapide <span style="color:var(--text-secondary);font-size:0.8rem;">(&lt; 1s, recommandé pour &lt; 10 livreurs)</span></span>
+                        </label>
+                        <label style="display: flex; align-items: center; padding: 0.4rem; border-radius: var(--radius-sm); cursor: pointer;">
+                            <input type="radio" name="optAlgo" value="recuit" checked="" style="margin-right: 0.5rem;">
+                            <span><strong>Greedy + Recuit simulé</strong> <span style="color:var(--text-secondary);font-size:0.8rem;">(2-5s, optimal pour 10+ livreurs)</span></span>
+                        </label>
+                    </div>
+
+                    <button class="btn btn-primary" onclick="lancerOptimisation()" style="width: 100%;">
+                        <i class="fas fa-play"></i> Lancer l'optimisation
+                    </button>
+                </div>
+
+                <!-- Étape 2 : Aperçu -->
+                <div id="optStep2" style="display: none;">
+                    <div id="optApercuStats" style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 0.6rem; margin-bottom: 1rem;"></div>
+
+                    <h4 style="margin: 0 0 0.5rem 0; color: var(--text); font-size: 0.95rem;">
+                        <i class="fas fa-list" style="color: var(--primary);"></i> Répartition proposée
+                    </h4>
+                    <div id="optApercuList" style="margin-bottom: 1rem;"></div>
+
+                    <div id="optWarnings" style="margin-bottom: 1rem;"></div>
+
+                    <p style="font-size: 0.82rem; color: var(--text-secondary); font-style: italic; margin-bottom: 0.5rem;">
+                        <i class="fas fa-info-circle"></i> Cette répartition n'est pas encore appliquée. Vous pouvez ajuster les paramètres ou la valider.
+                    </p>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button class="btn btn-secondary" id="optBackBtn" onclick="retourParamsOpt()" style="display: none;">
+                    <i class="fas fa-arrow-left"></i> Modifier les paramètres
+                </button>
+                <button class="btn btn-secondary" onclick="fermerModaleOptimisation()">Annuler</button>
+                <button class="btn btn-primary" id="optApplyBtn" onclick="appliquerOptimisation()" style="display: none;">
+                    <i class="fas fa-check"></i> Appliquer la répartition
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- ============== MODALE PARAMÈTRES GÉNÉRAUX ============== -->
+    <div class="modal-overlay" id="modalSettingsPanel">
+        <div class="modal" style="max-width: 820px; max-height: 92vh; display: flex; flex-direction: column;">
+            <div class="modal-header">
+                <h3 class="modal-title"><i class="fas fa-cog"></i> Paramètres de l'application</h3>
+                <button class="modal-close" onclick="closeModal('settingsPanel')">×</button>
+            </div>
+            <div class="modal-body" style="overflow-y: auto; flex: 1;">
+                <!-- Onglets paramètres -->
+                <div class="config-tabs" style="display: flex; gap: 0.25rem; border-bottom: 2px solid var(--border); margin-bottom: 1rem; flex-wrap: wrap;">
+                    <button type="button" class="config-tab active" onclick="switchSettingsTab('general')" data-settings-tab="general">
+                        <i class="fas fa-sliders-h"></i> Général
+                    </button>
+                    <button type="button" class="config-tab" onclick="switchSettingsTab('salaire')" data-settings-tab="salaire">
+                        <i class="fas fa-euro-sign"></i> Grille de salaire
+                    </button>
+                    <button type="button" class="config-tab" onclick="switchSettingsTab('onglets')" data-settings-tab="onglets">
+                        <i class="fas fa-eye"></i> Onglets
+                    </button>
+                    <button type="button" class="config-tab" id="settingsTabBtnCompte" onclick="switchSettingsTab('compte')" data-settings-tab="compte">
+                        <i class="fas fa-user-shield"></i> Compte
+                    </button>
+                    <button type="button" class="config-tab" onclick="switchSettingsTab('suivi')" data-settings-tab="suivi">
+                        <i class="fas fa-chart-line"></i> Suivi mensuel
+                    </button>
+                </div>
+
+                <!-- Onglet Général -->
+                <div id="settingsTabGeneral" class="settings-tab-content">
+                    <h4 style="margin-bottom: 0.75rem; color: var(--primary);"><i class="fas fa-truck"></i> Capacités de livraison</h4>
+                    <div class="form-row" style="display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin-bottom: 1rem;">
+                        <div class="form-group">
+                            <label class="form-label">Capacité standard par livreur (colis/jour)</label>
+                            <input type="number" class="form-input" id="settingsCapaciteStandard" value="160" min="1">
+                            <small style="color: var(--text-secondary);">Base de calcul moyen recommandée : 160</small>
+                        </div>
+                        <div class="form-group">
+                            <label class="form-label">Capacité minimale</label>
+                            <input type="number" class="form-input" id="settingsCapaciteMin" value="80" min="0">
+                            <small style="color: var(--text-secondary);">En dessous = livreur sous-chargé</small>
+                        </div>
+                    </div>
+                    <div class="form-group" style="margin-bottom: 1.25rem;">
+                        <label class="form-label">Capacité cible (équilibrée)</label>
+                        <input type="number" class="form-input" id="settingsCapaciteCible" value="110" min="1">
+                    </div>
+
+                    <h4 style="margin-bottom: 0.75rem; color: var(--primary);"><i class="fas fa-star"></i> Exceptions par code postal</h4>
+                    <p style="color: var(--text-secondary); font-size: 0.85rem; margin-bottom: 0.75rem;">Certains CP (ex: 68000 Colmar) peuvent supporter plus de colis grâce à leur densité urbaine.</p>
+                    <div id="settingsCPExceptionsList" style="margin-bottom: 0.75rem;"></div>
+                    <div style="display: flex; gap: 0.5rem; align-items: end; flex-wrap: wrap;">
+                        <div class="form-group" style="flex: 1; min-width: 120px; margin: 0;">
+                            <label class="form-label" style="font-size: 0.8rem;">Code postal</label>
+                            <input type="text" class="form-input" id="newCPException" placeholder="Ex: 68000" maxlength="5">
+                        </div>
+                        <div class="form-group" style="flex: 1; min-width: 120px; margin: 0;">
+                            <label class="form-label" style="font-size: 0.8rem;">Capacité max</label>
+                            <input type="number" class="form-input" id="newCPCapacite" placeholder="400" min="1">
+                        </div>
+                        <button class="btn btn-primary btn-sm" onclick="ajouterCPException()">
+                            <i class="fas fa-plus"></i> Ajouter
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Onglet Grille de salaire -->
+                <div id="settingsTabSalaire" class="settings-tab-content" style="display: none;">
+                    <h4 style="margin-bottom: 0.5rem; color: var(--primary);"><i class="fas fa-euro-sign"></i> Règles de rémunération</h4>
+                    <p style="color: var(--text-secondary); font-size: 0.85rem; margin-bottom: 1rem;">
+                        Le salaire d'une journée dépend uniquement du <strong>nombre de colis effectivement livrés</strong>.
+                        Chaque ligne couvre une plage de colis. Les plages doivent se suivre sans trou ni chevauchement,
+                        commencer à 0 et se terminer par une plage ouverte (∞).
+                    </p>
+                    <div id="grilleSalaireList" style="margin-bottom: 0.75rem;"></div>
+
+                    <div style="padding: 0.75rem; background: var(--background-light); border-radius: var(--radius-sm);">
+                        <div style="font-weight: 600; font-size: 0.85rem; margin-bottom: 0.6rem;">Ajouter ou modifier une règle</div>
+                        <div style="display: flex; gap: 0.5rem; align-items: end; flex-wrap: wrap;">
+                            <div class="form-group" style="width: 90px; margin: 0;">
+                                <label class="form-label" style="font-size: 0.78rem;">De (colis)</label>
+                                <input type="number" class="form-input" id="newRegleMin" placeholder="0" min="0">
+                            </div>
+                            <div class="form-group" style="width: 90px; margin: 0;">
+                                <label class="form-label" style="font-size: 0.78rem;">À (vide = ∞)</label>
+                                <input type="number" class="form-input" id="newRegleMax" placeholder="∞" min="0">
+                            </div>
+                            <div class="form-group" style="flex: 1; min-width: 160px; margin: 0;">
+                                <label class="form-label" style="font-size: 0.78rem;">Type de rémunération</label>
+                                <select class="form-input" id="newRegleType" onchange="onChangeTypeRegle()">
+                                    <option value="forfait">Forfait</option>
+                                    <option value="par_colis">Par colis</option>
+                                    <option value="forfait_plus_colis">Forfait + supplément</option>
+                                </select>
+                            </div>
+                            <div class="form-group" style="width: 110px; margin: 0;" id="groupeRegleMontant">
+                                <label class="form-label" style="font-size: 0.78rem;">Montant (€)</label>
+                                <input type="number" class="form-input" id="newRegleMontant" placeholder="80" step="0.01" min="0">
+                            </div>
+                            <div class="form-group" style="width: 120px; margin: 0; display: none;" id="groupeReglePrixColis">
+                                <label class="form-label" style="font-size: 0.78rem;">Prix / colis (€)</label>
+                                <input type="number" class="form-input" id="newReglePrixColis" placeholder="0.72" step="0.01" min="0">
+                            </div>
+                            <div class="form-group" style="width: 120px; margin: 0; display: none;" id="groupeRegleColisInclus">
+                                <label class="form-label" style="font-size: 0.78rem;">Supplément au-delà de</label>
+                                <input type="number" class="form-input" id="newRegleColisInclus" placeholder="150" min="0">
+                            </div>
+                            <button class="btn btn-primary btn-sm" onclick="ajouterPalierSalaire()">
+                                <i class="fas fa-plus"></i> Enregistrer la règle
+                            </button>
+                        </div>
+                        <div style="margin-top: 0.6rem; font-size: 0.78rem; color: var(--text-secondary);">
+                            <em>Forfait</em> : montant fixe quel que soit le nombre de colis dans la plage.
+                            <em>Par colis</em> : nombre de colis × prix unitaire.
+                            <em>Forfait + supplément</em> : montant fixe, plus un prix unitaire pour chaque colis au-delà du seuil indiqué.
+                        </div>
+                    </div>
+
+                    <div style="margin-top: 0.75rem; text-align: right;">
+                        <button class="btn btn-sm" onclick="reinitialiserGrille()" style="background: var(--background-light); color: var(--text-secondary); border: 1px solid var(--border);">
+                            <i class="fas fa-undo"></i> Rétablir la grille par défaut
+                        </button>
+                    </div>
+
+                    <!-- Règles complémentaires appliquées APRÈS la grille -->
+                    <h4 style="margin: 1.5rem 0 0.5rem; color: var(--primary);"><i class="fas fa-layer-group"></i> Règles complémentaires</h4>
+                    <p style="color: var(--text-secondary); font-size: 0.85rem; margin-bottom: 0.75rem;">
+                        Ces règles s'appliquent <strong>après</strong> le calcul de la grille et ne modifient pas le moteur.
+                    </p>
+
+                    <div style="padding: 0.85rem; background: rgba(15,184,154,0.08); border-left: 3px solid var(--primary); border-radius: var(--radius-sm); font-size: 0.85rem;">
+                        <strong>Auto-entrepreneur avec véhicule d'entreprise :</strong>
+                        <input type="number" class="form-input" id="settingsBonusAeVehicule" value="10" step="0.01" min="0" style="display: inline-block; width: 90px; margin: 0 0.5rem;">
+                        € ajoutés au salaire calculé par la grille, chaque jour travaillé.
+                    </div>
+
+                    <div style="margin-top: 0.75rem; padding: 0.85rem; background: rgba(255,138,101,0.08); border-left: 3px solid var(--secondary); border-radius: var(--radius-sm); font-size: 0.85rem;">
+                        <strong>Tarif PUDO en pénalité :</strong>
+                        <input type="number" class="form-input" id="settingsTarifPudoPenalite" value="0.80" step="0.01" min="0" style="display: inline-block; width: 90px; margin: 0 0.5rem;">
+                        € par colis PUDO si le taux de PUDO dépasse
+                        <input type="number" class="form-input" id="settingsSeuilPudoPct" value="3" step="0.1" min="0" style="display: inline-block; width: 70px; margin: 0 0.35rem;">
+                        % des colis livrés.
+                    </div>
+
+                    <!-- Comptes techniques exclus du salaire -->
+                    <h4 style="margin: 1.5rem 0 0.5rem; color: var(--primary);"><i class="fas fa-user-slash"></i> Comptes techniques (non rémunérés)</h4>
+                    <p style="color: var(--text-secondary); font-size: 0.85rem; margin-bottom: 0.75rem;">
+                        Comptes de scan qui ne correspondent à aucun livreur réel (colis problématiques, comptes fantômes).
+                        Leurs colis restent visibles dans les statistiques et le suivi opérationnel,
+                        mais ne génèrent <strong>jamais</strong> de rémunération.
+                    </p>
+                    <div id="comptesTechniquesList" style="margin-bottom: 0.75rem;"></div>
+                    <div style="display: flex; gap: 0.5rem; align-items: end; flex-wrap: wrap;">
+                        <div class="form-group" style="flex: 1; min-width: 180px; margin: 0;">
+                            <label class="form-label" style="font-size: 0.8rem;">Nom du compte dans l'export</label>
+                            <input type="text" class="form-input" id="newCompteTechnique" placeholder="Ex: Renfort-Colmar">
+                        </div>
+                        <button class="btn btn-primary btn-sm" onclick="ajouterCompteTechnique()">
+                            <i class="fas fa-plus"></i> Ajouter
+                        </button>
+                    </div>
+
+                    <!-- Alerte sous-charge (optimisation, sans lien avec le salaire) -->
+                    <div style="margin-top: 1.5rem; padding: 0.85rem; background: rgba(255,149,0,0.08); border-left: 3px solid var(--warning); border-radius: var(--radius-sm); font-size: 0.85rem;">
+                        <div style="font-weight: 600; margin-bottom: 0.5rem; color: var(--warning);">
+                            <i class="fas fa-exclamation-triangle"></i> Alerte sous-charge à l'optimisation
+                        </div>
+                        <p style="margin-bottom: 0.6rem; color: var(--text-secondary); font-size: 0.82rem;">
+                            Lors d'une optimisation, si un livreur reçoit moins de
+                            <strong><span id="seuilAlerteEcho">70</span> colis</strong>, une alerte propose de réassigner
+                            ses CP au livreur le plus proche.
+                        </p>
+                        <div class="form-group" style="margin: 0; max-width: 200px;">
+                            <label class="form-label" style="font-size: 0.78rem;">Seuil d'alerte (colis)</label>
+                            <input type="number" class="form-input" id="settingsSeuilAlerteSousCharge" placeholder="Ex: 70" min="0" oninput="document.getElementById('seuilAlerteEcho').textContent = this.value || 70;">
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Onglet Onglets visibles -->
+                <div id="settingsTabOnglets" class="settings-tab-content" style="display: none;">
+                    <h4 style="margin-bottom: 0.5rem; color: var(--primary);"><i class="fas fa-eye"></i> Visibilité des onglets</h4>
+                    <p style="color: var(--text-secondary); font-size: 0.85rem; margin-bottom: 1rem;">
+                        Cochez les onglets que vous souhaitez afficher dans la navigation principale.
+                    </p>
+                    <div id="ongletsVisibilityList" style="display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 0.5rem;">
+                        <!-- Rempli dynamiquement -->
+                    </div>
+                </div>
+
+                <!-- Onglet Compte -->
+                <div id="settingsTabCompte" class="settings-tab-content" style="display: none;">
+                    <h4 style="margin-bottom: 0.5rem; color: var(--primary);"><i class="fas fa-user-shield" aria-hidden="true"></i> Mon compte</h4>
+                    <p style="color: var(--text-secondary); font-size: 0.85rem; margin-bottom: 1rem;">
+                        Votre identité est gérée par le service de comptes sécurisé (Supabase). Vous pouvez changer ici votre mot de passe.
+                    </p>
+                    <div class="form-group">
+                        <label class="form-label" for="settingsCurrentUsername">Compte connecté</label>
+                        <input type="text" class="form-input" id="settingsCurrentUsername" readonly style="background: var(--background-light);">
+                    </div>
+                    <div class="form-group">
+                        <label class="form-label" for="settingsNewPassword">Nouveau mot de passe</label>
+                        <input type="password" class="form-input" id="settingsNewPassword" placeholder="8 caractères minimum" autocomplete="new-password">
+                    </div>
+                    <div class="form-group">
+                        <label class="form-label" for="settingsConfirmPassword">Confirmer le mot de passe</label>
+                        <input type="password" class="form-input" id="settingsConfirmPassword" placeholder="Saisir à nouveau" autocomplete="new-password">
+                    </div>
+                    <button class="btn btn-primary" onclick="updateCredentials()">
+                        <i class="fas fa-save" aria-hidden="true"></i> Changer le mot de passe
+                    </button>
+                </div>
+
+                <!-- Onglet Suivi mensuel -->
+                <div id="settingsTabSuivi" class="settings-tab-content" style="display: none;">
+                    <h4 style="margin-bottom: 0.5rem; color: var(--primary);"><i class="fas fa-chart-line"></i> Suivi mensuel des colis livrés</h4>
+                    <p style="color: var(--text-secondary); font-size: 0.85rem; margin-bottom: 1rem;">
+                        Historique cumulé du nombre de colis livrés par chaque livreur, mois par mois.
+                        Mis à jour automatiquement à chaque enregistrement de distribution.
+                    </p>
+                    <div style="display: flex; gap: 0.5rem; margin-bottom: 1rem; align-items: center; flex-wrap: wrap;">
+                        <label class="form-label" style="margin: 0;">Mois sélectionné :</label>
+                        <input type="month" class="form-input" id="suiviMoisSelect" style="width: auto;" onchange="afficherSuiviMensuel()">
+                        <button class="btn btn-success btn-sm" onclick="exportSuiviCSV()">
+                            <i class="fas fa-file-csv"></i> Export CSV
+                        </button>
+                        <button class="btn btn-primary btn-sm" onclick="exportSuiviPDF()">
+                            <i class="fas fa-file-pdf"></i> Export PDF
+                        </button>
+                    </div>
+                    <div id="suiviMensuelTable"></div>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button class="btn btn-secondary" onclick="closeModal('settingsPanel')">Fermer</button>
+                <button class="btn btn-primary" onclick="saveAllSettings()">
+                    <i class="fas fa-save"></i> Enregistrer tous les paramètres
+                </button>
+            </div>
+        </div>
+    </div>
+
+
+<!-- ===================================================================
+     MODULE OPTIMISATION TERRAIN
+     - Import EPOD (détection auto colonnes)
+     - Affichage carte Leaflet
+     - Dessin de zone à la souris (clic-par-clic, polygone libre)
+     - Création de tournées + assignation livreur (data.livreurs)
+     - Optimisation nearest-neighbor + 2-opt avec bonus CP/ville
+     - Géocodage BAN en filet de sécurité
+     - Export CSV/JSON par tournée
+     =================================================================== -->
+
+<div class="storage-diag-overlay" id="storageDiagOverlay" onclick="if(event.target===this)this.classList.remove('active')">
+    <div class="storage-diag">
+        <h2><i class="fas fa-shield-alt"></i> État de la sauvegarde</h2>
+        <div class="storage-diag-sub">Diagnostic du système de sauvegarde de vos données.</div>
+        <div id="storageDiagContent"><!-- rempli dynamiquement --></div>
+        <div class="storage-diag-actions">
+            <button style="background:#2563eb;color:white" onclick="exportJSON()"><i class="fas fa-download"></i> Exporter une sauvegarde</button>
+            <button id="diagMigrateBtn" style="background:#16a34a;color:white;display:none" onclick="migrerVersCloud()"><i class="fas fa-cloud-upload-alt"></i> Migrer mes données vers le cloud</button>
+            <button style="background:#f1f5f9;color:#1e293b" onclick="document.getElementById('storageDiagOverlay').classList.remove('active')">Fermer</button>
+        </div>
+    </div>
+</div>
+<div class="storage-diag-overlay" id="recapModalOverlay" onclick="if(event.target===this)this.classList.remove('active')">
+    <div class="storage-diag" style="max-width:900px">
+        <h2><i class="fas fa-calculator"></i> Analyse mensuelle des salaires</h2>
+        <div class="storage-diag-sub" id="recapModalSub">Résultats du calcul automatique.</div>
+        <div id="recapModalContent" style="max-height:65vh;overflow-y:auto"></div>
+        <div class="storage-diag-actions">
+            <button style="background:#16a34a;color:white" onclick="exportRecapAnalyse()"><i class="fas fa-file-excel"></i> Exporter le rapport Excel</button>
+            <button style="background:#f1f5f9;color:#1e293b" onclick="document.getElementById('recapModalOverlay').classList.remove('active')">Fermer</button>
+        </div>
+    </div>
+</div>
+
+    <!-- ============== SCRIPTS (ordre important : scripts classiques partageant la portée globale) ============== -->
+    <!-- Bibliothèques (copies locales versionnées, voir vendor/) -->
+    <script src="vendor/lz-string-1.5.0.min.js"></script>
+    <script src="vendor/supabase-2.39.7.min.js"></script>
+    <script src="vendor/qrcode-1.0.0.min.js"></script>
+    <script src="vendor/leaflet/leaflet-1.9.4.js"></script>
+    <script src="js/core/config.js"></script>
+    <script src="js/core/utils.js"></script>
+    <script src="js/core/errors.js"></script>
+    <script src="js/core/merge.js"></script>
+    <script src="js/core/storage.js"></script>
+    <script src="js/core/sync.js"></script>
+    <script src="js/core/migrations.js"></script>
+    <script src="js/core/a11y.js"></script>
+    <script src="js/state.js"></script>
+    <script src="js/ui.js"></script>
+    <script src="js/auth.js"></script>
+    <script src="js/abonnement.js"></script>
+    <script src="js/parametres.js"></script>
+    <script src="js/app-core.js"></script>
+    <script src="js/import-excel.js"></script>
+    <script src="js/planning.js"></script>
+    <script src="js/livreurs.js"></script>
+    <script src="js/rapport.js"></script>
+    <script src="js/historique.js"></script>
+    <script src="js/routes-partagees.js"></script>
+    <script src="js/salaires.js"></script>
+    <script src="js/controle-epod.js"></script>
+    <script src="js/inventaire.js"></script>
+    <script src="js/recherche-colis.js"></script>
+    <script src="js/paiements.js"></script>
+    <script src="js/transferts.js"></script>
+    <script src="js/facturation.js"></script>
+    <script src="js/data-manager.js"></script>
+    <script src="js/import-multi.js"></script>
+    <script src="js/optimisation.js"></script>
+    <script src="js/data/cp-fr.js"></script>
+    <script src="js/carte.js"></script>
+    <script src="js/tutoriel-boot.js"></script>
+    <script src="js/terrain.js"></script>
+    <script src="js/scan.js"></script>
+</body>
+</html>
